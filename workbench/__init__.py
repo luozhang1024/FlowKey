@@ -1,1 +1,1 @@
-"""Edge Switch remote AI workbench."""
+"""Edge Switch Enterprise remote AI workbench."""

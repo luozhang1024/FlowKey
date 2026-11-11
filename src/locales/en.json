@@ -1,5 +1,6 @@
 {
-  "正在启动 Edge Switch…": "Starting Edge Switch…",
+  "商业许可；使用范围以书面授权或合同为准。": "Commercial license; use is subject to written authorization or contract.",
+  "正在启动 Edge Switch Enterprise…": "Starting Edge Switch Enterprise…",
   "重试": "Retry",
   "设置": "Settings",
   "检查更新": "Check for updates",
@@ -168,7 +169,7 @@
   "窗口行为": "Window behavior",
   "选择应用启动与关闭窗口时的行为。": "Choose how the app starts and what happens when you close its window.",
   "开机自启": "Start at login",
-  "登录 Windows 后自动运行 Edge Switch。": "Run Edge Switch automatically when you sign in to Windows.",
+  "登录 Windows 后自动运行 Edge Switch Enterprise。": "Run Edge Switch Enterprise automatically when you sign in to Windows.",
   "关闭时最小化到托盘": "Minimize to tray on close",
   "开启后点击关闭按钮会隐藏到系统托盘，关闭此选项则退出应用。": "When enabled, closing the window hides the app in the system tray. Otherwise, closing exits the app.",
   "界面语言": "Interface language",
@@ -280,12 +281,13 @@
   "将发送真实推理请求，可能消耗 API 余额或账号额度。是否继续？": "This sends a real inference request and may use API credits or account quota. Continue?",
   "推理验证": "Verify inference",
   "停止 Harness 会中断当前服务和可能进行中的任务。是否继续？": "Stopping Harness interrupts its service and any running tasks. Continue?",
-  "停止 Harness": "Stop Harness",
   "将断开网页和代理隧道，使用这些连接的工具会受影响；板卡后台服务保留。是否继续？": "Disconnect web and proxy tunnels? Tools using these connections will be affected. Background services on the board will keep running.",
   "断开连接": "Disconnect",
   "选择 VS Code 的 Code.exe": "Select VS Code's Code.exe",
   "选择 Server tar.gz 安装包": "Select a Server tar.gz archive",
   "确认删除": "Confirm deletion",
   "停止本地等待和 SSH 操作；远端操作可能仍在进行，请随后刷新设备核对。": "Stop waiting locally and stop SSH operations? Remote operations may continue. Refresh the device afterward to check.",
-  "取消任务": "Cancel task"
+  "企业版更新通过授权交付渠道提供；项目发布页仅对获授权账号可见。": "Enterprise updates are delivered through authorized channels; the project releases page requires an authorized account.",
+  "打开企业版发布页": "Open enterprise releases",
+  "企业版通过授权交付渠道提供更新，请联系维护者。": "Enterprise updates are delivered through authorized channels. Contact the maintainer."
 }

@@ -1,7 +1,6 @@
 use crate::{store, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::Duration;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -104,7 +103,7 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
             "add",
             STARTUP_KEY,
             "/v",
-            "EdgeSwitch",
+            "EdgeSwitchEnterprise",
             "/t",
             "REG_SZ",
             "/d",
@@ -112,13 +111,13 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
             "/f",
         ])?
     } else {
-        if !registry(&["query", STARTUP_KEY, "/v", "EdgeSwitch"])?
+        if !registry(&["query", STARTUP_KEY, "/v", "EdgeSwitchEnterprise"])?
             .status
             .success()
         {
             return Ok(());
         }
-        registry(&["delete", STARTUP_KEY, "/v", "EdgeSwitch", "/f"])?
+        registry(&["delete", STARTUP_KEY, "/v", "EdgeSwitchEnterprise", "/f"])?
     };
     if !result.status.success() {
         return Err("无法更新开机启动设置，请检查当前 Windows 用户权限".into());
@@ -128,61 +127,29 @@ fn set_autostart(enabled: bool) -> Result<(), String> {
 
 #[tauri::command]
 pub fn autostart_status() -> Result<bool, String> {
-    Ok(registry(&["query", STARTUP_KEY, "/v", "EdgeSwitch"])?
-        .status
-        .success())
+    Ok(
+        registry(&["query", STARTUP_KEY, "/v", "EdgeSwitchEnterprise"])?
+            .status
+            .success(),
+    )
 }
-const RELEASES_URL: &str = "https://github.com/luozhang1024/Edge-switch/releases";
+const RELEASES_URL: &str = "https://github.com/luozhang1024/Edge-Switch-Enterprise/releases";
 #[tauri::command]
 pub fn open_project_page() -> Result<(), String> {
     std::process::Command::new("explorer.exe")
-        .arg("https://github.com/luozhang1024/Edge-switch")
+        .arg("https://github.com/luozhang1024/Edge-Switch-Enterprise")
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
 }
-fn release_info(releases: &[Value], current: &str) -> Result<Value, String> {
-    let current = semver::Version::parse(current).map_err(|_| "当前版本格式无效")?;
-    let latest = releases
-        .iter()
-        .filter(|r| r["draft"] != true)
-        .filter_map(|r| {
-            let version =
-                semver::Version::parse(r["tag_name"].as_str()?.trim_start_matches('v')).ok()?;
-            Some((version, r))
-        })
-        .max_by(|a, b| a.0.cmp(&b.0));
-    Ok(match latest {
-        Some((version, release)) => {
-            json!({"available":version > current,"version":version.to_string(),"name":release["name"],"url":RELEASES_URL,"message":if version > current {"发现新版本，可打开发布页下载"}else{"当前已是最新发布版本"}})
-        }
-        None => {
-            json!({"available":false,"version":current.to_string(),"url":RELEASES_URL,"message":"仓库暂无已发布版本，当前为本地构建版本"})
-        }
-    })
-}
 #[tauri::command]
 pub async fn check_update() -> Result<Value, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent("Edge-Switch-update-check")
-        .build()
-        .map_err(|e| e.to_string())?;
-    let response = client
-        .get("https://api.github.com/repos/luozhang1024/Edge-switch/releases?per_page=30")
-        .send()
-        .await
-        .map_err(|_| "无法连接 GitHub，请检查电脑网络后重试")?;
-    if response.status().as_u16() == 403 || response.status().as_u16() == 429 {
-        return Err("GitHub 请求频率受限，请稍后重试或打开发布页查看".into());
-    }
-    let releases: Vec<Value> = response
-        .error_for_status()
-        .map_err(|_| "版本服务暂不可用")?
-        .json()
-        .await
-        .map_err(|_| "版本服务返回了无效数据")?;
-    release_info(&releases, env!("CARGO_PKG_VERSION"))
+    Ok(json!({
+        "available": false,
+        "version": env!("CARGO_PKG_VERSION"),
+        "url": RELEASES_URL,
+        "message": "企业版通过授权交付渠道提供更新，请联系维护者。"
+    }))
 }
 #[tauri::command]
 pub fn open_release_page() -> Result<(), String> {
@@ -229,24 +196,20 @@ mod tests {
     fn startup_path_is_quoted_when_it_contains_spaces() {
         assert_eq!(
             startup_command(std::path::Path::new(
-                "C:\\Program Files\\Edge Switch\\EdgeSwitch.exe"
+                "C:\\Program Files\\Edge Switch Enterprise\\EdgeSwitchEnterprise.exe"
             )),
-            "\"C:\\Program Files\\Edge Switch\\EdgeSwitch.exe\""
+            "\"C:\\Program Files\\Edge Switch Enterprise\\EdgeSwitchEnterprise.exe\""
         );
     }
-    #[test]
-    fn compares_prereleases_numerically_and_ignores_drafts() {
-        let releases = vec![
-            json!({"tag_name":"v2.0.0-alpha.10"}),
-            json!({"tag_name":"v2.0.0-alpha.9"}),
-            json!({"tag_name":"v9.0.0","draft":true}),
-        ];
-        let result = release_info(&releases, "2.0.0-alpha.5").unwrap();
-        assert_eq!(result["version"], "2.0.0-alpha.10");
-        assert_eq!(result["available"], true);
-        assert_eq!(
-            release_info(&[], "2.0.0-alpha.5").unwrap()["available"],
-            false
-        );
+    #[tokio::test]
+    async fn enterprise_updates_do_not_offer_community_builds() {
+        let result = check_update().await.unwrap();
+        assert_eq!(result["available"], false);
+        assert_eq!(result["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(result["url"], RELEASES_URL);
+        assert!(result["url"]
+            .as_str()
+            .unwrap()
+            .contains("Edge-Switch-Enterprise"));
     }
 }

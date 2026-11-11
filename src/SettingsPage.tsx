@@ -145,7 +145,9 @@ export function SettingsPage({
               <div className="window-behavior">
                 <BehaviorSwitch
                   title={t("开机自启")}
-                  description={t("登录 Windows 后自动运行 Edge Switch。")}
+                  description={t(
+                    "登录 Windows 后自动运行 Edge Switch Enterprise。",
+                  )}
                   checked={prefs.autostart}
                   disabled={busy}
                   onChange={(autostart) => void save({ ...prefs, autostart })}
@@ -462,10 +464,13 @@ export function SettingsPage({
         {tab === "about" && (
           <>
             <SettingsField
-              title="Edge Switch"
+              title="Edge Switch Enterprise"
               description={t("面向 Linux 板卡的远程 AI 开发工作台。")}
             >
               <p className="about-version">v{data.version}</p>
+              <p className="settings-note">
+                {t("商业许可；使用范围以书面授权或合同为准。")}
+              </p>
               <p className="settings-note">
                 {t(
                   "通过 SSH 安装与启动开发工具，配置代理网络，管理和切换模型 API 供应商。",
@@ -480,12 +485,12 @@ export function SettingsPage({
                   {checking ? t("正在检查…") : t("检查更新")}
                 </button>
                 <button onClick={() => void command("open_release_page")}>
-                  {t("打开版本发布页")}
+                  {t("打开企业版发布页")}
                 </button>
               </div>
               {update && (
                 <div className="update-result" role="status">
-                  <b>{update.message}</b>
+                  <b>{t(update.message)}</b>
                   <p>
                     {update.available
                       ? t(`最新版本：v${update.version}`)
@@ -500,7 +505,7 @@ export function SettingsPage({
               )}
               <p className="settings-note">
                 {t(
-                  "版本检查来自 GitHub Releases；下载与安装由你在发布页确认。",
+                  "企业版更新通过授权交付渠道提供；项目发布页仅对获授权账号可见。",
                 )}
               </p>
             </SettingsField>

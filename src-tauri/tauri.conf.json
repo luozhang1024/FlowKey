@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Edge Switch",
+  "productName": "Edge Switch Enterprise",
   "version": "2.0.0-alpha.6",
-  "identifier": "com.edgeswitch.workbench",
+  "identifier": "com.edgeswitch.enterprise",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Edge Switch",
+        "title": "Edge Switch Enterprise",
         "decorations": false,
         "dragDropEnabled": false,
         "width": 1180,
@@ -31,10 +31,16 @@
     "targets": ["nsis"],
     "icon": ["../image/EdgeAI.ico"],
     "licenseFile": "../LICENSE",
-    "resources": { "../image/providers/LICENSE": "LobeHub-Icons-LICENSE.txt" },
+    "resources": {
+      "../image/providers/LICENSE": "LobeHub-Icons-LICENSE.txt",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../docs/licenses/AGPL-3.0-community.txt": "licenses/AGPL-3.0-community.txt"
+    },
     "shortDescription": "面向 Linux 板卡的远程 AI 开发工作台",
     "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
       "nsis": {
         "installMode": "currentUser",
         "languages": ["SimpChinese", "English"],

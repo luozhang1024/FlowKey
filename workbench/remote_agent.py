@@ -211,7 +211,7 @@ def api_test(p):
         urllib.request.ProxyHandler({'http': proxy, 'https': proxy} if proxy else {}), NoRedirect())
     url = p['base_url'].rstrip('/')
     headers = {'Authorization': 'Bearer ' + p['key'], 'Content-Type': 'application/json',
-               'Accept': 'application/json', 'User-Agent': 'EdgeSwitch/1.1.3'}
+               'Accept': 'application/json', 'User-Agent': 'EdgeSwitchEnterprise/1.1.3'}
     protocol = p['protocol']
     if protocol not in ('responses', 'chat', 'anthropic', 'gemini'):
         raise ValueError('不支持的 API 协议')
@@ -818,7 +818,7 @@ env.update(CODEX_HOME=str(root/('codex-chatgpt-home' if p.get('auth_mode') == 'c
 env['PATH']=str(root/'runtime/bin')+os.pathsep+env.get('PATH','')
 binary=json.loads((root/'ide-runtime.json').read_text())['binary']
 if not Path(binary).is_file():
-    raise SystemExit('Codex extension updated; sync from Edge Switch again.')
+    raise SystemExit('Codex extension updated; sync from Edge Switch Enterprise again.')
 os.execve(binary,[binary]+sys.argv[1:],env)
 '''
 

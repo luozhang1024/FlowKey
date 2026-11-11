@@ -17,7 +17,7 @@ pub fn client(proxy: bool, port: u16) -> Result<reqwest::Client, String> {
         .https_only(false)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(45))
-        .user_agent("EdgeSwitch/2.0");
+        .user_agent("EdgeSwitchEnterprise/2.0");
     if proxy {
         b = b.proxy(
             reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).map_err(|e| e.to_string())?,

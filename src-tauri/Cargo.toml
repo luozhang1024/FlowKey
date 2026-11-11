@@ -1,9 +1,9 @@
 [package]
-name = "edge-switch"
+name = "edge-switch-enterprise"
 version = "2.0.0-alpha.6"
-description = "Edge Switch remote AI workbench"
+description = "Edge Switch Enterprise remote AI workbench"
 edition = "2021"
-license = "AGPL-3.0-only"
+license-file = "../LICENSE"
 
 [lib]
 name = "edge_switch_lib"

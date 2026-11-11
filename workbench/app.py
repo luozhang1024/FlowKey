@@ -669,7 +669,7 @@ def main():
     # One controller per Windows user: stable workspace IDs must not have two owners.
     import msvcrt
     import ctypes
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('EdgeSSHAI.Workbench')
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('EdgeSwitchEnterprise.Workbench')
     DATA.mkdir(parents=True, exist_ok=True)
     lock = (DATA / 'workbench.lock').open('a+b')
     if lock.seek(0, os.SEEK_END) == 0:
@@ -681,7 +681,7 @@ def main():
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
         root.withdraw()
-        messagebox.showinfo('工作台已运行', '请在任务栏右侧系统托盘（含隐藏图标区域）双击 Edge Switch，或右键选择“打开工作台”。')
+        messagebox.showinfo('工作台已运行', '请在任务栏右侧系统托盘（含隐藏图标区域）双击 Edge Switch Enterprise，或右键选择“打开工作台”。')
         root.destroy()
         lock.close()
         return

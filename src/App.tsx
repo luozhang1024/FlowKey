@@ -217,10 +217,10 @@ export function App() {
     return (
       <div className="loading">
         <div className="loading-titlebar" data-tauri-drag-region>
-          <span data-tauri-drag-region>Edge Switch</span>
+          <span data-tauri-drag-region>Edge Switch Enterprise</span>
           <WindowControls onError={setMessage} />
         </div>
-        <p>{t("正在启动 Edge Switch…")}</p>
+        <p>{t("正在启动 Edge Switch Enterprise…")}</p>
         <p role="status">{t(message)}</p>
         <button onClick={() => void load()}>{t("重试")}</button>
       </div>
@@ -325,7 +325,7 @@ export function App() {
         <header className="studio-header" data-tauri-drag-region>
           <div className="studio-brand" data-tauri-drag-region>
             <img src={logo} alt="" />
-            <b data-tauri-drag-region>Edge Switch</b>
+            <b data-tauri-drag-region>Edge Switch Enterprise</b>
             <button
               className="brand-action"
               title={t("设置")}

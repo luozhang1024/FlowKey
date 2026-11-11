@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const [pkg, lock, tauri, cargo, cargoLock] = await Promise.all([
@@ -14,7 +14,7 @@ const versions = {
   "tauri.conf.json": tauri.version,
   "Cargo.toml": cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1],
   "Cargo.lock": cargoLock.match(
-    /\[\[package\]\]\s+name = "edge-switch"\s+version = "([^"]+)"/,
+    /\[\[package\]\]\s+name = "edge-switch-enterprise"\s+version = "([^"]+)"/,
   )?.[1],
 };
 for (const [source, version] of Object.entries(versions)) {

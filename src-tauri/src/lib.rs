@@ -599,7 +599,7 @@ pub fn run() {
             let directory = std::env::var_os("LOCALAPPDATA")
                 .map(std::path::PathBuf::from)
                 .unwrap_or(app.path().app_local_data_dir()?)
-                .join("EdgeSSHAI");
+                .join("EdgeSwitchEnterprise");
             fs::create_dir_all(&directory)?;
             let lock = fs::OpenOptions::new()
                 .read(true)
@@ -632,7 +632,7 @@ pub fn run() {
                 .icon(tauri::image::Image::from_bytes(include_bytes!(
                     "../../image/EdgeAI.ico"
                 ))?)
-                .tooltip("Edge Switch")
+                .tooltip("Edge Switch Enterprise")
                 .menu(&menu)
                 .on_menu_event(|app, event| {
                     if event.id.as_ref() == "show" {

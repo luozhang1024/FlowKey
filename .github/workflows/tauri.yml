@@ -1,4 +1,4 @@
-﻿name: Tauri desktop checks
+name: Tauri desktop checks
 
 on:
   push:
@@ -54,7 +54,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: edge-switch-windows-alpha
+          name: edge-switch-enterprise-windows-alpha
           path: |
             dist/tauri/*
             build/tauri-build.log

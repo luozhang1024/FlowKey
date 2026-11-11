@@ -1,9 +1,9 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $repo
 try {
     $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-    $binary = Get-Item -LiteralPath 'src-tauri/target/release/edge-switch.exe'
+    $binary = Get-Item -LiteralPath 'src-tauri/target/release/edge-switch-enterprise.exe'
     if ($binary.VersionInfo.ProductVersion -ne $version) {
         throw "Executable version $($binary.VersionInfo.ProductVersion) does not match $version; rebuild before packaging"
     }
@@ -11,9 +11,9 @@ try {
     $portable = Join-Path $repo ('build/tauri/portable-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force $output | Out-Null
     New-Item -ItemType Directory -Force $portable | Out-Null
-    Copy-Item -LiteralPath 'src-tauri/target/release/edge-switch.exe' -Destination (Join-Path $portable 'EdgeSwitch.exe') -Force
-    Copy-Item -LiteralPath 'LICENSE', 'README.md', 'README.en.md' -Destination $portable -Force
-    Copy-Item -LiteralPath 'scripts/portable/Launch-EdgeSwitch.cmd', 'scripts/portable/Launch-EdgeSwitch.ps1' -Destination $portable -Force
+    Copy-Item -LiteralPath 'src-tauri/target/release/edge-switch-enterprise.exe' -Destination (Join-Path $portable 'EdgeSwitchEnterprise.exe') -Force
+    Copy-Item -LiteralPath 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'README.en.md' -Destination $portable -Force
+    Copy-Item -LiteralPath 'scripts/portable/Launch-EdgeSwitchEnterprise.cmd', 'scripts/portable/Launch-EdgeSwitchEnterprise.ps1' -Destination $portable -Force
     $bootstrapper = Join-Path $repo 'build/tauri/MicrosoftEdgeWebview2Setup.exe'
     if (-not (Test-Path -LiteralPath $bootstrapper)) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $bootstrapper) | Out-Null
@@ -23,23 +23,26 @@ try {
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'WebView2 bootstrapper signature verification failed' }
     Copy-Item -LiteralPath $bootstrapper -Destination $portable -Force
     Copy-Item -LiteralPath 'image/providers/LICENSE' -Destination (Join-Path $portable 'LobeHub-Icons-LICENSE.txt') -Force
+    $licenseDocs = Join-Path $portable 'docs/licenses'
+    New-Item -ItemType Directory -Force $licenseDocs | Out-Null
+    Copy-Item -LiteralPath 'docs/licenses/AGPL-3.0-community.txt' -Destination $licenseDocs -Force
     $portableDocs = Join-Path $portable 'docs'
     New-Item -ItemType Directory -Force $portableDocs | Out-Null
     Copy-Item -LiteralPath 'docs/tauri-migration.md', 'docs/model-services.md' -Destination $portableDocs -Force
-    $standalone = Join-Path $output 'EdgeSwitch.exe'
+    $standalone = Join-Path $output 'EdgeSwitchEnterprise.exe'
     try {
-        Copy-Item -LiteralPath 'src-tauri/target/release/edge-switch.exe' -Destination $standalone -Force
+        Copy-Item -LiteralPath 'src-tauri/target/release/edge-switch-enterprise.exe' -Destination $standalone -Force
     } catch [System.IO.IOException] {
         # Keep a running portable app intact; produce a reviewable new executable.
-        $standalone = Join-Path $output ("EdgeSwitch-$version-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.exe')
-        Copy-Item -LiteralPath 'src-tauri/target/release/edge-switch.exe' -Destination $standalone -Force
+        $standalone = Join-Path $output ("EdgeSwitchEnterprise-$version-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.exe')
+        Copy-Item -LiteralPath 'src-tauri/target/release/edge-switch-enterprise.exe' -Destination $standalone -Force
         Write-Output "Running portable EXE retained; new executable: $standalone"
     }
     Copy-Item -LiteralPath 'image/providers/LICENSE' -Destination (Join-Path $output 'LobeHub-Icons-LICENSE.txt') -Force
-    $installer = Join-Path $repo "src-tauri/target/release/bundle/nsis/Edge Switch_${version}_x64-setup.exe"
+    $installer = Join-Path $repo "src-tauri/target/release/bundle/nsis/Edge Switch Enterprise_${version}_x64-setup.exe"
     if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw "Current-version installer not found: $installer" }
     Copy-Item -LiteralPath $installer -Destination $output -Force
-    $zip = Join-Path $output "EdgeSwitch-$version-Windows-x64.zip"
+    $zip = Join-Path $output "EdgeSwitchEnterprise-$version-Windows-x64.zip"
     for ($attempt = 0; $attempt -lt 8; $attempt++) {
         try {
             Compress-Archive -Path (Join-Path $portable '*') -DestinationPath $zip -Force

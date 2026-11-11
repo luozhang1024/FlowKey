@@ -21,7 +21,7 @@ import uuid
 import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = Path(os.environ.get('LOCALAPPDATA', str(ROOT))) / 'EdgeSSHAI'
+DATA = Path(os.environ.get('LOCALAPPDATA', str(ROOT))) / 'EdgeSwitchEnterprise'
 NODE_VERSION = '24.11.0'
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -646,7 +646,7 @@ def open_vscode(board, data_dir, api=None, proxy='', progress=None):
         raise RuntimeError('VS Code 专用 SSH 配置登录失败，请重新配置 SSH 登录或检查密钥、主机指纹和网络；'
                            '工作台没有把打开窗口当作连接成功。')
     exe, cli, env, commit = editor_for(DATA / 'editor', progress)
-    # Settings belong to Edge Switch's user-data directory only.
+    # Settings belong to Edge Switch Enterprise's user-data directory only.
     changes.update({'update.mode': 'none', 'extensions.autoUpdate': False,
                     'extensions.autoCheckUpdates': False})
     args = [str(exe), str(cli), '--user-data-dir', str(data_dir),

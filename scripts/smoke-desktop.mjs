@@ -8,7 +8,7 @@ import { chromium, expect } from "@playwright/test";
 if (process.platform !== "win32")
   throw new Error("Desktop smoke test requires Windows and WebView2");
 const exe = resolve(
-  process.argv[2] || "src-tauri/target/release/edge-switch.exe",
+  process.argv[2] || "src-tauri/target/release/edge-switch-enterprise.exe",
 );
 const { version: expectedVersion } = JSON.parse(
   await readFile(resolve("package.json"), "utf8"),
@@ -329,7 +329,7 @@ try {
     )
     .toBe("已取消");
   const encryptedStore = JSON.parse(
-    await readFile(join(output, "EdgeSSHAI/profiles.json"), "utf8"),
+    await readFile(join(output, "EdgeSwitchEnterprise/profiles.json"), "utf8"),
   );
   expect(encryptedStore.secrets[service.id]).toBeTruthy();
   expect(JSON.stringify(encryptedStore)).not.toContain(
@@ -557,7 +557,7 @@ try {
   await page.getByRole("button", { name: "← 返回唱片台", exact: true }).click();
   expect(errors).toEqual([]);
   const stored = JSON.parse(
-    await readFile(join(output, "EdgeSSHAI/profiles.json"), "utf8"),
+    await readFile(join(output, "EdgeSwitchEnterprise/profiles.json"), "utf8"),
   );
   expect(JSON.stringify(stored)).not.toContain("smoke-only-not-a-real-key");
   expect(stored.client_id).toHaveLength(32);
