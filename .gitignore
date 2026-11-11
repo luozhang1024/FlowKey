@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+cache/
+logs/
+EdgeSSHAI/
+.venv/
+build/
+dist/
+*.spec
+node_modules/
+src-tauri/target/
+.pytest_cache/
+*.tsbuildinfo
+src-tauri/gen/
