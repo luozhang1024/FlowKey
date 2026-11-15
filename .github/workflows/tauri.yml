@@ -56,7 +56,7 @@ jobs:
         with:
           name: edge-switch-enterprise-windows-alpha
           path: |
-            dist/tauri/*
+            dist/tauri/**/*
             build/tauri-build.log
             build/migration/desktop-*/result.json
             build/migration/desktop-*/*.png

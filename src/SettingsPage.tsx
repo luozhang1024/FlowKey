@@ -2,6 +2,11 @@ import { t, setLanguage } from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { tools } from "./catalog";
+import chatgptIcon from "../image/providers/openai.svg";
+import { HarnessAccount } from "./HarnessAccount";
+import { AccountMenu, LoginProgress } from "./AccountActions";
+import { NetworkSettings } from "./NetworkSettings";
+import { RoutingSettings } from "./RoutingSettings";
 import {
   defaultPreferences,
   isRunning,
@@ -9,16 +14,15 @@ import {
   Preferences,
   Profile,
   Snapshot,
+  ToolId,
 } from "./types";
 
 export type SettingsTab =
-  "general" | "routing" | "auth" | "advanced" | "usage" | "logs" | "about";
+  "general" | "routing" | "auth" | "advanced" | "logs" | "about";
 const tabs: [SettingsTab, string][] = [
   ["general", "通用"],
   ["routing", "路由"],
-  ["auth", "认证"],
   ["advanced", "高级"],
-  ["usage", "使用统计"],
   ["logs", "日志"],
   ["about", "关于"],
 ];
@@ -33,7 +37,7 @@ type Props = {
   onOfficial: (entry: Official) => void;
   onEdit: () => void;
   onTasks: () => void;
-  onModels: () => void;
+  onModels: (tool?: ToolId) => void;
   checkOnOpen: boolean;
   logs: React.ReactNode;
 };
@@ -75,6 +79,22 @@ export function SettingsPage({
   }, []);
   const account = data.official[current.id];
   const ready = !!(account?.has_credentials || account?.remote_authenticated);
+  const [loginMethod, setLoginMethod] = useState("browser");
+  const [accountRefresh, setAccountRefresh] = useState(0);
+  const authRunning = data.tasks.some(
+    (task) =>
+      task.profile_id === current.id &&
+      isRunning(task) &&
+      [
+        "登录官方账号",
+        "检测官方登录状态",
+        "检查官方账号",
+        "打开工具官方登录",
+        "ChatGPT 浏览器登录",
+        "DeepSeek 账号登录",
+        "同步 DeepSeek 账号",
+      ].includes(task.label),
+  );
   const [checking, setChecking] = useState(false);
   const [update, setUpdate] = useState<{
     available: boolean;
@@ -113,27 +133,45 @@ export function SettingsPage({
   const entries = data.tasks.filter((t) => t.profile_id === current.id);
   const lastAuth = entries
     .filter((t) =>
-      ["登录官方账号", "检测官方登录状态", "检查官方账号"].includes(t.label),
+      [
+        "登录官方账号",
+        "检测官方登录状态",
+        "检查官方账号",
+        "打开工具官方登录",
+        "ChatGPT 浏览器登录",
+        "DeepSeek 账号登录",
+        "同步 DeepSeek 账号",
+      ].includes(t.label),
     )
     .at(-1);
   return (
     <section className="settings-page">
-      <div className="settings-tabs" role="tablist" aria-label={t("设置分类")}>
-        {tabs.map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => onTab(id)}
-          >
-            {t(label)}
-          </button>
-        ))}
-      </div>
+      {tab !== "auth" && (
+        <div
+          className="settings-tabs"
+          role="tablist"
+          aria-label={t("设置分类")}
+        >
+          {tabs.map(([id, label]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => onTab(id)}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </div>
+      )}
       <div
         className="settings-content"
         role="tabpanel"
-        aria-label={t(tabs.find(([id]) => id === tab)?.[1] || "")}
+        aria-label={t(
+          tab === "auth"
+            ? "授权中心"
+            : tabs.find(([id]) => id === tab)?.[1] || "",
+        )}
       >
         {tab === "logs" && logs}
         {tab === "general" && (
@@ -220,28 +258,38 @@ export function SettingsPage({
               )}
             >
               <div className="setting-segments tool-visibility">
-                {tools.map((tool) => (
-                  <button
-                    key={tool.id}
-                    aria-pressed={prefs.home_tools.includes(tool.id)}
-                    disabled={
-                      busy ||
-                      (prefs.home_tools.length === 1 &&
-                        prefs.home_tools.includes(tool.id))
-                    }
-                    onClick={() =>
-                      save({
-                        ...prefs,
-                        home_tools: prefs.home_tools.includes(tool.id)
-                          ? prefs.home_tools.filter((id) => id !== tool.id)
-                          : [...prefs.home_tools, tool.id],
-                      })
-                    }
-                  >
-                    <img src={tool.icon} alt="" />
-                    {tool.name}
-                  </button>
-                ))}
+                {tools
+                  .filter((tool) =>
+                    [
+                      "codex",
+                      "claude",
+                      "harness",
+                      "gemini",
+                      "opencode",
+                    ].includes(tool.id),
+                  )
+                  .map((tool) => (
+                    <button
+                      key={tool.id}
+                      aria-pressed={prefs.home_tools.includes(tool.id)}
+                      disabled={
+                        busy ||
+                        (prefs.home_tools.length === 1 &&
+                          prefs.home_tools.includes(tool.id))
+                      }
+                      onClick={() =>
+                        save({
+                          ...prefs,
+                          home_tools: prefs.home_tools.includes(tool.id)
+                            ? prefs.home_tools.filter((id) => id !== tool.id)
+                            : [...prefs.home_tools, tool.id],
+                        })
+                      }
+                    >
+                      <img src={tool.icon} alt="" />
+                      {tool.name}
+                    </button>
+                  ))}
               </div>
             </SettingsField>
             <SettingsField
@@ -262,6 +310,12 @@ export function SettingsPage({
         )}
         {tab === "routing" && (
           <>
+            <RoutingSettings
+              key={current.id}
+              current={current}
+              services={data.services[current.id] || []}
+              busy={busy}
+            />
             <SettingsField
               title={t("当前环境的网络路由")}
               description={t(`为 ${current.name} 配置下载与工具访问网络。`)}
@@ -312,86 +366,242 @@ export function SettingsPage({
           </>
         )}
         {tab === "auth" && (
-          <>
-            <SettingsField
-              title={t("官方账号认证")}
-              description={t(
-                "账号认证按远程工作环境保存。完成授权后，可在模型服务列表中启用官方账号。",
-              )}
-            >
-              <article className="auth-account">
-                <div className="auth-avatar">✳</div>
-                <div>
-                  <h3>OpenAI / ChatGPT</h3>
-                  <p>
-                    {t("用于 Codex CLI ·")}
-                    {current.name}
-                  </p>
-                </div>
-                <span className={`auth-state ${ready ? "ready" : ""}`}>
-                  {account?.remote_authenticated
-                    ? t("已确认登录")
-                    : account?.has_credentials
-                      ? t("已导入凭据")
-                      : t("尚未认证")}
-                </span>
-              </article>
-              <div className="buttons">
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => void run("login")}
-                >
-                  {t("登录 ChatGPT")}
-                </button>
-                <button disabled={busy} onClick={() => void run("auth_status")}>
-                  {t("检测已有登录")}
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    onOfficial({ name: "OpenAI Official", ...account })
-                  }
-                >
-                  {t("导入 / 管理 auth.json")}
-                </button>
-                <button disabled={!ready || busy} onClick={onModels}>
-                  {t("前往模型列表启用")}
-                </button>
+          <div className="authorization-center">
+            <header className="authorization-heading">
+              <div>
+                <h2>{t("授权中心")}</h2>
+                <p>{t("管理官方账号授权与工具接入，按工作环境独立保存。")}</p>
               </div>
-              <p className="settings-note">
-                {t(
-                  "首次使用请先在工作环境的 AI 工具中安装 Codex CLI，并配置好 SSH 登录。点击登录后，会打开当前板卡的 SSH 终端。按照终端提示在官方网页完成设备码授权；应用不会收集账号密码。登录过程可在任务记录中查看或取消。",
-                )}
-              </p>
-              {account?.verified_at && (
-                <p className="settings-note">
-                  {t("上次检测：")}
-                  {new Date(account.verified_at * 1000).toLocaleString()}
-                </p>
-              )}
-              {lastAuth && (
-                <div className="auth-result" role="status">
-                  <b>
-                    {lastAuth.label} · {lastAuth.state}
-                  </b>
-                  <p>{lastAuth.message}</p>
-                  <button onClick={onTasks}>{t("查看任务详情")}</button>
+              <button
+                disabled={busy || authRunning}
+                onClick={() => {
+                  setAccountRefresh((v) => v + 1);
+                  void run("auth_status");
+                }}
+              >
+                {authRunning ? t("正在处理…") : t("全部刷新")}
+              </button>
+            </header>
+            <div className="authorization-context">
+              <span>{t("当前工作环境")}</span>
+              <b>{current.name}</b>
+              <small>{t("授权成功后，前往模型服务启用对应账号。")}</small>
+            </div>
+            {data.tasks
+              .filter(
+                (task) =>
+                  task.profile_id === current.id &&
+                  isRunning(task) &&
+                  ["ChatGPT 浏览器登录", "DeepSeek 账号登录"].includes(
+                    task.label,
+                  ),
+              )
+              .map((task) => (
+                <LoginProgress
+                  key={task.id}
+                  profileId={current.id}
+                  taskId={task.id}
+                  cancel={() =>
+                    void command("cancel_task", { taskId: task.id })
+                  }
+                />
+              ))}
+            <section className="authorization-card" aria-label="ChatGPT">
+              <header className="authorization-card-heading">
+                <div className="authorization-brand">
+                  <img src={chatgptIcon} alt="" />
+                  <div>
+                    <h3>ChatGPT</h3>
+                    <small>{t("官方账号 · 用于 Codex CLI")}</small>
+                  </div>
                 </div>
-              )}
-            </SettingsField>
-            <SettingsField
-              title={t("其他工具")}
-              description={t(
-                "Claude Code、Gemini CLI、Harness 与 OpenCode 目前通过模型服务中的 API 供应商配置接入。",
-              )}
-            >
-              <button onClick={onModels}>{t("管理模型服务")}</button>
-            </SettingsField>
-          </>
+                <div className="authorization-actions">
+                  {ready && (
+                    <AccountMenu
+                      profileId={current.id}
+                      tool="codex"
+                      disabled={busy || authRunning}
+                      onDone={() => {
+                        void command("snapshot");
+                        setAccountRefresh((v) => v + 1);
+                      }}
+                    />
+                  )}
+                  <select
+                    aria-label={t("ChatGPT 登录方式")}
+                    value={loginMethod}
+                    disabled={busy || authRunning}
+                    onChange={(e) => setLoginMethod(e.target.value)}
+                  >
+                    <option value="browser">{t("浏览器登录")}</option>
+                    <option value="device">{t("设备码登录")}</option>
+                  </select>
+                  <button
+                    className="primary"
+                    disabled={busy || authRunning}
+                    onClick={() =>
+                      void run(
+                        loginMethod === "browser" ? "login_browser" : "login",
+                      )
+                    }
+                  >
+                    {t("添加账号")}
+                  </button>
+                </div>
+              </header>
+              <div className="authorization-card-body">
+                <div className="authorization-account-row">
+                  <div>
+                    <b>
+                      {ready
+                        ? account?.name || "OpenAI Official"
+                        : t("尚未添加 ChatGPT 账号")}
+                    </b>
+                    <p>
+                      {ready
+                        ? account?.note || t("账号授权仅用于当前工作环境。")
+                        : t(
+                            "登录官方账号或导入凭据后，即可使用 ChatGPT 订阅。",
+                          )}
+                    </p>
+                  </div>
+                  <span className={`auth-state ${ready ? "ready" : ""}`}>
+                    {account?.remote_authenticated
+                      ? t("已确认登录")
+                      : account?.has_credentials
+                        ? t("已导入凭据")
+                        : t("未授权")}
+                  </span>
+                </div>
+                <div className="buttons">
+                  <button
+                    disabled={busy || authRunning}
+                    onClick={() => void run("auth_status")}
+                  >
+                    {t("检测已有登录")}
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      onOfficial({ name: "OpenAI Official", ...account })
+                    }
+                  >
+                    {t("导入 / 管理 auth.json")}
+                  </button>
+                  <button
+                    disabled={!ready || busy}
+                    onClick={() => onModels("codex")}
+                  >
+                    {t("前往模型列表启用")}
+                  </button>
+                </div>
+                <p className="settings-note">
+                  {t(
+                    current.kind === "local"
+                      ? "浏览器登录在本机打开官方授权网页，完成后保存到本机 Codex，并在当前环境加密记录；设备码登录会打开本机终端。"
+                      : "浏览器登录在本机打开官方授权网页，完成后加密保存到当前工作环境；设备码登录通过板卡 SSH 终端完成。每个工作环境保存一份 ChatGPT 授权，凭据导入可在管理入口中操作。",
+                  )}
+                </p>
+                {account?.verified_at && (
+                  <p className="settings-note">
+                    {t("上次检测：")}
+                    {new Date(account.verified_at * 1000).toLocaleString()}
+                  </p>
+                )}
+              </div>
+            </section>
+            <HarnessAccount
+              profileId={current.id}
+              busy={busy || authRunning}
+              active={current.tool_services?.harness === "official"}
+              refreshKey={`${current.id}:${accountRefresh}:${data.tasks.map((task) => `${task.id}:${task.state}`).join(",")}`}
+              run={run}
+              onModels={() => onModels("harness")}
+            />
+            <div className="authorization-section-label">
+              {t("其他工具接入")}
+            </div>
+            {tools
+              .filter((tool) => tool.id !== "codex" && tool.id !== "harness")
+              .map((tool) => {
+                const services = (data.services[current.id] || []).filter(
+                  (service) =>
+                    service.scope === "universal" ||
+                    (service.tool || "codex") === tool.id,
+                );
+                return (
+                  <section
+                    className="authorization-card"
+                    key={tool.id}
+                    aria-label={tool.name}
+                  >
+                    <header className="authorization-card-heading">
+                      <div className="authorization-brand">
+                        <img src={tool.icon} alt="" />
+                        <div>
+                          <h3>{tool.name}</h3>
+                          <small>
+                            {t(
+                              tool.id === "grok"
+                                ? "API 供应商接入"
+                                : "终端授权 / API 供应商接入",
+                            )}
+                          </small>
+                        </div>
+                      </div>
+                      <div className="authorization-actions">
+                        {tool.id !== "grok" && (
+                          <button
+                            disabled={busy || authRunning}
+                            onClick={() =>
+                              void run("tool_login", { tool: tool.id })
+                            }
+                          >
+                            {t("添加账号")}
+                          </button>
+                        )}
+                        <button
+                          disabled={busy}
+                          onClick={() => onModels(tool.id)}
+                        >
+                          {t("管理接入")}
+                        </button>
+                      </div>
+                    </header>
+                    <div className="authorization-card-body authorization-tool-status">
+                      <span>
+                        {t(
+                          services.length
+                            ? "已配置供应商"
+                            : "尚未配置 API 供应商",
+                        )}
+                        {services.length > 0 && ` · ${services.length}`}
+                      </span>
+                      <small>
+                        {t(
+                          tool.id === "grok"
+                            ? "通过模型服务配置 API Key，统一供应商可供多个工具复用。"
+                            : "官方账号请在板卡终端完成授权，登录状态以工具提示为准；API 供应商可在模型服务中管理。",
+                        )}
+                      </small>
+                    </div>
+                  </section>
+                );
+              })}
+            {lastAuth && (
+              <div className="auth-result" role="status">
+                <b>
+                  {t(lastAuth.label)} · {t(lastAuth.state)}
+                </b>
+                <p>{lastAuth.message}</p>
+                <button onClick={onTasks}>{t("查看任务详情")}</button>
+              </div>
+            )}
+          </div>
         )}
         {tab === "advanced" && (
           <>
+            <NetworkSettings />
             <SettingsField
               title={t("SSH 与工作目录")}
               description={t(
@@ -430,34 +640,6 @@ export function SettingsPage({
                   {t("查询工具版本")}
                 </button>
               </div>
-            </SettingsField>
-          </>
-        )}
-        {tab === "usage" && (
-          <>
-            <SettingsField
-              title={t("本次运行的任务统计")}
-              description={t(
-                `仅统计当前程序启动后 ${current.name} 的任务；不代表供应商 Token 用量或账单。`,
-              )}
-            >
-              <div className="usage-counters">
-                {[
-                  ["总任务", entries.length],
-                  [
-                    "已完成",
-                    entries.filter((t) => t.state === "已完成").length,
-                  ],
-                  ["进行中", entries.filter(isRunning).length],
-                  ["失败", entries.filter((t) => t.state === "失败").length],
-                ].map(([label, count]) => (
-                  <div key={label}>
-                    <strong>{count}</strong>
-                    <span>{t(String(label))}</span>
-                  </div>
-                ))}
-              </div>
-              <button onClick={onTasks}>{t("查看任务记录")}</button>
             </SettingsField>
           </>
         )}

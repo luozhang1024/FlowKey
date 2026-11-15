@@ -8,3 +8,12 @@
 - [社区版 AGPL 文本存档](docs/licenses/AGPL-3.0-community.txt) 用于记录来源版本的许可，不是许可方自有企业代码的分发许可。已经按 AGPL 发布的社区版本及第三方在 AGPL 下享有的权利不受影响。
 
 社区版目前不要求贡献者签署 CLA。移植外部贡献时，须另行核查明确书面商业授权和第三方材料来源；仅按 AGPL 提供或已在社区版合并，不等于允许闭源再许可。未经足够授权，不得将第三方 AGPL 代码纳入闭源商业代码。记录流程见 [社区代码移植记录](docs/community-porting.md)。
+
+## 2026-11-15 新增材料
+
+- 账号协议/配置格式与参考单价数据涉及 CC Switch 参考资料。已核对上游 `farion1231/cc-switch` 提交 `27e2cffa91c091469d8106e679cae2772d47c8dd` 的 MIT License，Copyright (c) 2025 Jason Young；完整文本见 `docs/licenses/cc-switch-MIT.txt`，随安装包和便携包保留。协议接口的参考不表示获得上游平台的服务授权。
+- Git 与 VS Code 图标从 `vscode-icons/vscode-icons` 提交 `814aab8318900f47efeae6f1c4691494ae764199` 的 `icons/file_type_git.svg`、`icons/file_type_vscode.svg` 获取，以建立明确的素材来源。采用 MIT，Copyright The vscode-icons Contributors；完整文本见 `image/tools/LICENSE-vscode-icons.txt`，随安装包和便携包保留。
+- Node.js SVG 为用户提供的 gilbarbara/logos 素材，其源码版本与 CC0 1.0 文本保存在 SVG 元数据中，原样保留。商标权不随 CC0 或 MIT 许可转移。
+- 新增 Rust 直接依赖及其声明许可记录在 `docs/community-sync-2026-11-15.json`；具体版本继续以锁文件为准。
+
+- 新增 zstd 0.13.4 使用 BSD-3-Clause（Copyright (c) 2026 Alexandre Bury）；完整文本保存在 `docs/licenses/zstd-BSD-3-Clause.txt`，随安装包和便携包保留。

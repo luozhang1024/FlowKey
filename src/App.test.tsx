@@ -84,6 +84,99 @@ async function refreshSnapshot() {
   });
 }
 describe("桌面工作流", () => {
+  it("快速启动拖动排序持久化，隐藏工具的顺序也保留", async () => {
+    data.preferences = {
+      ...defaultPreferences,
+      home_tools: ["codex", "claude"],
+    };
+    const original = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (name, args) => {
+      if (name === "reorder_items") {
+        data.list_order = { quick_launch: args.ids };
+        return null;
+      }
+      return original(name, args);
+    });
+    render(<App />);
+    const codex = await screen.findByRole("button", { name: "打开 Codex" });
+    const claude = screen.getByRole("button", { name: "打开 Claude Code" });
+    const transfer = { setData: vi.fn(), effectAllowed: "" };
+    fireEvent.dragStart(claude, { dataTransfer: transfer });
+    fireEvent.drop(codex, { dataTransfer: transfer });
+    await waitFor(() =>
+      expect(
+        document
+          .querySelector(".launch-tracks button")
+          ?.getAttribute("aria-label"),
+      ).toBe("打开 Claude Code"),
+    );
+    expect(data.list_order?.quick_launch).toHaveLength(7);
+    expect(data.list_order?.quick_launch).toContain("harness");
+    await refreshSnapshot();
+    expect(
+      document
+        .querySelector(".launch-tracks button")
+        ?.getAttribute("aria-label"),
+    ).toBe("打开 Claude Code");
+  });
+  it("Claude 未登录不默认显示使用中，显式选择也只标记登录待确认", async () => {
+    await models();
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
+    expect(screen.queryByRole("button", { name: "使用中" })).toBeNull();
+    expect(screen.getByRole("button", { name: "启用官方账号" })).toBeTruthy();
+    data.profiles[0].tool_services = { claude: "official" };
+    await refreshSnapshot();
+    expect(
+      screen.getByRole("button", { name: "已选择，登录状态未确认" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "使用中" })).toBeNull();
+  });
+  it("Harness 配置多个 API 后仍可从账号通道启用按钮切回", async () => {
+    data.services[data.selected_profile] = [1, 2].map((n) => ({
+      id: String(n).repeat(32),
+      name: `API ${n}`,
+      tool: "harness",
+      base_url: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      protocol: "chat",
+    }));
+    data.profiles[0].tool_services = { harness: "1".repeat(32) };
+    await models();
+    fireEvent.click(screen.getByRole("tab", { name: "DeepSeek Harness" }));
+    fireEvent.click(screen.getByRole("button", { name: "启用 DeepSeek 账号" }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        "start_task",
+        expect.objectContaining({ action: "harness_account_sync" }),
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: "打开账号 Harness" }),
+    ).toBeTruthy();
+    expect(screen.getAllByText(/API [12]/, { selector: "b" })).toHaveLength(2);
+  });
+  it("本机 Windows 环境无需 SSH，保留内置环境并提供本机编辑入口", async () => {
+    data.profiles[0] = {
+      ...data.profiles[0],
+      kind: "local",
+      name: "本机 Windows",
+      project: "C:\\Users\\Developer",
+    };
+    render(<App />);
+    expect(
+      await screen.findByRole("button", { name: "打开 本机终端" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("SSH 终端按需连接")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "配置工作环境" }));
+    expect(screen.queryByRole("button", { name: "配置 SSH 登录" })).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "删除" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    expect(screen.getByLabelText("工程绝对路径")).toBeTruthy();
+    expect(screen.queryByLabelText("主机地址")).toBeNull();
+  });
   it("通用设置保存窗口行为，界面语言即时切换并保留环境名称", async () => {
     const original = mocks.invoke.getMockImplementation()!;
     mocks.invoke.mockImplementation(async (name, args) => {
@@ -177,6 +270,15 @@ describe("桌面工作流", () => {
     expect(
       await within(progress).findByText("运行中 · 正在连接板卡"),
     ).toBeTruthy();
+    expect(
+      within(progress).getByRole("progressbar").hasAttribute("value"),
+    ).toBe(false);
+    await act(async () => {
+      mocks.events["task-progress"]({
+        payload: { id: "diagnose-task", message: "正在准备依赖" },
+      });
+    });
+    expect(within(progress).getByText("正在准备依赖")).toBeTruthy();
     data.tasks[0] = {
       ...data.tasks[0],
       state: "已完成",
@@ -185,6 +287,7 @@ describe("桌面工作流", () => {
     };
     await refreshSnapshot();
     expect(within(progress).getByText("已完成 · 设备正常")).toBeTruthy();
+    expect(within(progress).queryByRole("progressbar")).toBeNull();
     expect(within(progress).getByText(/aarch64/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "刷新" })).toBeNull();
   });
@@ -270,7 +373,7 @@ describe("桌面工作流", () => {
       ids: [data.profiles[0].active_api, "official"],
     });
   });
-  it("首页提供环境与模型快捷入口，导航仅保留两项，配置仅在环境编辑内", async () => {
+  it("首页提供环境与模型快捷入口，侧边栏包含授权与统计，配置仅在环境编辑内", async () => {
     render(<App />);
     expect(await screen.findByText(`EDGE SWITCH — v${version}`)).toBeTruthy();
     expect(screen.getByText("SSH 终端按需连接")).toBeTruthy();
@@ -283,52 +386,78 @@ describe("桌面工作流", () => {
       within(sidebar)
         .getAllByRole("button")
         .map((b) => b.textContent?.trim()),
-    ).toEqual(["← 返回唱片台", "工作环境", "模型服务"]);
+    ).toEqual([
+      "← 返回唱片台",
+      "工作环境",
+      "模型服务",
+      "授权中心",
+      "工具安装",
+      "提示词组",
+      "使用统计",
+      "Skills 技能",
+      "会话中心",
+    ]);
     expect(screen.queryByRole("tab", { name: "AI 工具" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    fireEvent.click(screen.getByRole("tab", { name: "代理连接" }));
-    expect(screen.getByRole("button", { name: "连接代理" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "AI 工具" }));
-    expect(screen.getByRole("button", { name: "查询可用版本" })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "代理连接" })).toBeNull();
+    expect(screen.queryByLabelText("电脑代理端口")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "AI 工具" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    fireEvent.click(screen.getByRole("button", { name: "工具安装" }));
+    expect(screen.getByRole("combobox", { name: "工具分类" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "← 返回唱片台" }));
     fireEvent.click(screen.getByRole("button", { name: "配置模型服务" }));
     expect(screen.getByRole("tab", { name: "Codex" })).toBeTruthy();
   });
-  it("创建环境时先保存 SSH 与代理配置，再为该环境部署工具", async () => {
+  it("工具安装直接操作当前已保存环境", async () => {
+    mocks.invoke.mockImplementation(async (name: string) =>
+      name === "snapshot"
+        ? structuredClone(data)
+        : name === "connection_status"
+          ? {}
+          : name === "tool_inventory"
+            ? {
+                tools: [
+                  {
+                    id: "codex",
+                    installed: false,
+                    version: "",
+                    path: "",
+                    managed: false,
+                    can_remove: false,
+                    can_upgrade: true,
+                  },
+                ],
+              }
+            : null,
+    );
     render(<App />);
     fireEvent.click(
       await screen.findByRole("button", { name: "配置工作环境" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "添加环境" }));
-    const editor = screen.getByRole("dialog", { name: "编辑工作环境" });
-    fireEvent.change(within(editor).getByLabelText("主机地址"), {
-      target: { value: "new-board.local" },
-    });
-    fireEvent.change(within(editor).getByLabelText("电脑下载线路"), {
-      target: { value: "true" },
-    });
-    fireEvent.click(within(editor).getByRole("tab", { name: "AI 工具" }));
-    fireEvent.click(
-      within(editor).getByRole("button", { name: "查询可用版本" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "工具安装" }));
     await waitFor(() =>
-      expect(mocks.invoke).toHaveBeenCalledWith(
-        "start_task",
-        expect.objectContaining({ action: "versions" }),
-      ),
+      expect(
+        screen.getAllByRole("button", { name: "一键安装" })[0],
+      ).not.toHaveProperty("disabled", true),
     );
-    const saved = mocks.invoke.mock.calls.find(
-      ([name]) => name === "save_profile",
-    )![1].profile;
-    expect(saved.host).toBe("new-board.local");
-    expect(saved.proxy).toBe(true);
-    expect(saved.id).not.toBe(data.selected_profile);
-    expect(mocks.invoke).toHaveBeenCalledWith("start_task", {
-      profileId: saved.id,
-      action: "versions",
-      payload: {},
-    });
+    fireEvent.click(screen.getAllByRole("button", { name: "一键安装" })[0]);
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("start_task", {
+        profileId: data.selected_profile,
+        action: "manage_tool",
+        payload: { tool: "codex", operation: "install" },
+      }),
+    );
+    expect(
+      mocks.invoke.mock.calls.some(([name]) => name === "save_profile"),
+    ).toBe(false);
+  });
+  it("隐藏 AI 工具仅改变模型服务入口", async () => {
+    data.profiles[0].tool_visibility = { claude: false };
+    await models();
+    expect(screen.queryByRole("tab", { name: "Claude Code" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Codex" })).toBeTruthy();
   });
   it("管理区持续保留导航，切换功能不需要重新展开", async () => {
     await models();
@@ -338,7 +467,7 @@ describe("桌面工作流", () => {
     fireEvent.click(screen.getByRole("button", { name: "模型服务" }));
     expect(screen.getByRole("tab", { name: "Codex" })).toBeTruthy();
   });
-  it("未认证账号引导到设置，登录不需要先启用官方账号", async () => {
+  it("未认证账号引导到侧边栏授权中心，登录不需要先启用官方账号", async () => {
     await models();
     expect(
       (
@@ -347,11 +476,22 @@ describe("桌面工作流", () => {
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "前往设置认证" }));
+    fireEvent.click(screen.getByRole("button", { name: "前往授权中心" }));
     expect(
-      screen.getByRole("tab", { name: "认证" }).getAttribute("aria-selected"),
-    ).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "登录 ChatGPT" }));
+      screen
+        .getByRole("button", { name: "授权中心" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "ChatGPT 登录方式" }),
+      { target: { value: "device" } },
+    );
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "ChatGPT" })).getByRole(
+        "button",
+        { name: "添加账号" },
+      ),
+    );
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("start_task", {
         profileId: data.selected_profile,
@@ -362,6 +502,132 @@ describe("桌面工作流", () => {
     expect(
       mocks.invoke.mock.calls.some(([name]) => name === "activate_service"),
     ).toBe(false);
+  });
+  it("授权中心按工具打开终端授权并跳转对应模型列表", async () => {
+    await models();
+    fireEvent.click(screen.getByRole("button", { name: "前往授权中心" }));
+    const claude = screen.getByRole("region", { name: "Claude Code" });
+    fireEvent.click(within(claude).getByRole("button", { name: "添加账号" }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("start_task", {
+        profileId: data.selected_profile,
+        action: "tool_login",
+        payload: { tool: "claude" },
+      }),
+    );
+    expect(within(claude).queryByText("已确认登录")).toBeNull();
+    fireEvent.click(within(claude).getByRole("button", { name: "管理接入" }));
+    expect(
+      screen
+        .getByRole("tab", { name: "Claude Code" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+  });
+  it("ChatGPT 默认浏览器登录，导入凭据保留在独立管理入口", async () => {
+    await models();
+    fireEvent.click(screen.getByRole("button", { name: "前往授权中心" }));
+    fireEvent.click(screen.getByRole("button", { name: "全部刷新" }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("start_task", {
+        profileId: data.selected_profile,
+        action: "auth_status",
+        payload: {},
+      }),
+    );
+    const method = screen.getByRole("combobox", {
+      name: "ChatGPT 登录方式",
+    }) as HTMLSelectElement;
+    expect(method.value).toBe("browser");
+    expect(Array.from(method.options).map((o) => o.value)).toEqual([
+      "browser",
+      "device",
+    ]);
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "ChatGPT" })).getByRole(
+        "button",
+        { name: "添加账号" },
+      ),
+    );
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("start_task", {
+        profileId: data.selected_profile,
+        action: "login_browser",
+        payload: {},
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "导入 / 管理 auth.json" }),
+    );
+    expect(screen.getByRole("button", { name: "选择 auth.json" })).toBeTruthy();
+    expect(
+      mocks.invoke.mock.calls.some(
+        ([name, args]) => name === "start_task" && args.action === "login",
+      ),
+    ).toBe(false);
+  });
+  it("自动识别本机 Harness 账号和余额，同步使用原生账号通道", async () => {
+    const original = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (name, args) =>
+      name === "local_harness_account"
+        ? {
+            signed_in: true,
+            name: "Harness 用户",
+            contact: "191****96",
+            wallets: [{ currency: "CNY", balance: "11.08" }],
+            bonus_wallets: [],
+            checked_at: 1800000000,
+          }
+        : original(name, args),
+    );
+    await models();
+    fireEvent.click(screen.getByRole("button", { name: "前往授权中心" }));
+    expect(await screen.findByText("Harness 用户")).toBeTruthy();
+    expect(screen.getByText("11.08 CNY")).toBeTruthy();
+    const harness = screen.getByRole("region", { name: "DeepSeek Harness" });
+    expect(within(harness).queryByRole("combobox")).toBeNull();
+    fireEvent.click(within(harness).getByRole("button", { name: "添加账号" }));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("start_task", {
+        profileId: data.selected_profile,
+        action: "harness_login",
+        payload: {},
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "同步账号到当前板卡并启用" }),
+    );
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("start_task", {
+        profileId: data.selected_profile,
+        action: "harness_account_sync",
+        payload: {},
+      }),
+    );
+    expect(
+      mocks.invoke.mock.calls.some(([name]) => name === "save_service"),
+    ).toBe(false);
+  });
+  it("失效的 Harness 授权不能同步到板卡", async () => {
+    const original = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (name, args) =>
+      name === "local_harness_account"
+        ? {
+            signed_in: true,
+            expired: true,
+            error: "账号授权已失效，请重新登录",
+          }
+        : original(name, args),
+    );
+    await models();
+    fireEvent.click(screen.getByRole("button", { name: "前往授权中心" }));
+    expect(await screen.findByText("授权已失效")).toBeTruthy();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "同步账号到当前板卡并启用",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
   });
   it("认证状态刷新后可在模型列表启用官方账号", async () => {
     await models();
@@ -426,7 +692,7 @@ describe("桌面工作流", () => {
           .getByRole("img", { name: "OpenAI Official" })
           .getAttribute("src")!,
       ),
-    ).toContain("#00a67e");
+    ).toContain("OpenAI");
     fireEvent.click(add);
     const dialog = screen.getByRole("dialog", { name: "添加新供应商" });
     expect(within(dialog).getByLabelText("服务名称")).toBeTruthy();
@@ -536,12 +802,14 @@ describe("桌面工作流", () => {
     await screen.findByText("C:\\test\\auth.json");
     fireEvent.submit(screen.getByText("保存账号").closest("form")!);
     await waitFor(() =>
-      expect(mocks.invoke).toHaveBeenCalledWith("save_official", {
+      expect(mocks.invoke).toHaveBeenCalledWith("official_provider", {
         profileId: data.selected_profile,
-        name: "OpenAI Official",
-        note: "",
-        path: "C:\\test\\auth.json",
-        icon: "",
+        tool: "codex",
+        action: "save",
+        payload: expect.objectContaining({
+          name: "OpenAI Official",
+          auth_path: "C:\\test\\auth.json",
+        }),
       }),
     );
   });
@@ -581,7 +849,7 @@ describe("桌面工作流", () => {
     });
     data.profiles[0].tool_services = { harness: id };
     await models();
-    expect(screen.getAllByRole("tab")).toHaveLength(5);
+    expect(screen.getAllByRole("tab")).toHaveLength(9);
     expect(screen.queryByText("Harness OpenAI", { selector: "b" })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "DeepSeek Harness" }));
     expect(screen.getByText("Harness OpenAI", { selector: "b" })).toBeTruthy();
@@ -634,7 +902,7 @@ describe("桌面工作流", () => {
   it("Claude 和 Gemini 自动保存各自原生请求格式", async () => {
     await models();
     for (const [name, official, protocol] of [
-      ["Claude Code", "Claude Official", "anthropic"],
+      ["Claude Code", "Anthropic API", "anthropic"],
       ["Gemini CLI", "Gemini Official", "gemini"],
     ]) {
       fireEvent.click(screen.getByRole("tab", { name }));

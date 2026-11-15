@@ -2,6 +2,10 @@ import { t } from "./i18n";
 import React, { useState } from "react";
 import { Preferences, Profile, ToolId } from "./types";
 import { ScrollList } from "./ScrollList";
+import { tools } from "./catalog";
+import vscodeIcon from "../image/Vscode.png";
+import { ActionIcon } from "./ActionIcon";
+import { ordered, moveItem } from "./listOrder";
 
 export function RecordPlayer({
   current,
@@ -14,6 +18,8 @@ export function RecordPlayer({
   onProject,
   onInfo,
   preferences,
+  launchOrder = [],
+  onOrder,
 }: {
   current: Profile;
   version: string;
@@ -25,21 +31,36 @@ export function RecordPlayer({
   onProject: () => void;
   onInfo: () => void;
   preferences: Preferences;
+  launchOrder?: string[];
+  onOrder: (ids: string[]) => Promise<unknown>;
 }) {
   const [spinning, setSpinning] = useState(true);
-  const tracks = [
+  const [dragged, setDragged] = useState<string | null>(null);
+  const allTracks = [
     ["01", "Codex", "AI 编程 · 终端工作流", "codex"],
     ["02", "VS Code", "远程编辑 · 专注创造", "vscode"],
     ["03", "DeepSeek Harness", "浏览器里的 AI 工作空间", "harness"],
-    ["04", "SSH 终端", "直达板卡 · 自由掌控", "ssh_console"],
+    [
+      "04",
+      current.kind === "local" ? "本机终端" : "SSH 终端",
+      current.kind === "local" ? "Windows PowerShell" : "直达板卡 · 自由掌控",
+      "ssh_console",
+    ],
     ["05", "Claude Code", "用自然语言，雕琢想法", "claude"],
     ["06", "Gemini CLI", "另一种灵感，另一种可能", "gemini"],
     ["07", "OpenCode", "开放工具 · 自由创造", "opencode"],
-  ].filter(
-    ([, , , action]) =>
-      ["vscode", "ssh_console"].includes(action) ||
-      preferences.home_tools.includes(action as ToolId),
+  ];
+  const sorted = ordered(
+    allTracks.map((track) => ({ id: track[3], track })),
+    launchOrder,
   );
+  const tracks = sorted
+    .map(({ track }) => track)
+    .filter(
+      ([, , , action]) =>
+        ["vscode", "ssh_console"].includes(action) ||
+        preferences.home_tools.includes(action as ToolId),
+    );
   return (
     <section className="listening-room" aria-label={t("远程开发唱片台")}>
       <div className="track-column">
@@ -50,7 +71,13 @@ export function RecordPlayer({
           {t("开始转动")}
           <span>。</span>
         </h2>
-        <p className="room-intro">{t("连接你的板卡，进入创造的节奏。")}</p>
+        <p className="room-intro">
+          {t(
+            current.kind === "local"
+              ? "使用本机 Windows，进入创造的节奏。"
+              : "连接你的板卡，进入创造的节奏。",
+          )}
+        </p>
         <div className="track-heading">
           <span>{t("A SIDE / 快速启动")}</span>
           <span>{String(tracks.length).padStart(2, "0")} TRACKS</span>
@@ -59,24 +86,52 @@ export function RecordPlayer({
           {tracks.map(([number, name, detail, action]) => (
             <button
               key={action}
+              draggable={!busy}
+              onDragStart={(e) => {
+                setDragged(action);
+                e.dataTransfer.setData("text/plain", action);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(e) => {
+                if (dragged) e.preventDefault();
+              }}
+              onDragEnd={() => setDragged(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragged)
+                  void onOrder(
+                    moveItem(
+                      sorted.map((item) => item.id),
+                      dragged,
+                      action,
+                    ),
+                  );
+                setDragged(null);
+              }}
               aria-label={t(`打开 ${name}`)}
               disabled={busy}
               onClick={() => void run(action)}
             >
               <span className="track-number" aria-hidden="true">
-                {number}
+                <span className="six-dot-grip" />
               </span>
               <span
                 className={`track-art track-art-${number}`}
                 aria-hidden="true"
               >
-                {number === "01"
-                  ? "✳"
-                  : number === "02"
-                    ? "⌘"
-                    : number === "03"
-                      ? "≈"
-                      : "›_"}
+                {action === "ssh_console" ? (
+                  <ActionIcon name="terminal" />
+                ) : (
+                  <img
+                    src={
+                      action === "vscode"
+                        ? vscodeIcon
+                        : tools.find((tool) => tool.id === action)?.icon
+                    }
+                    alt=""
+                    draggable={false}
+                  />
+                )}
               </span>
               <span className="track-title">
                 <b>{t(name)}</b>
@@ -88,7 +143,9 @@ export function RecordPlayer({
             </button>
           ))}
         </ScrollList>
-        <span className="scroll-hint">{t("滚动探索更多工具 ↓")}</span>
+        <span className="scroll-hint">
+          {t("拖动排序 · 滚动探索更多工具 ↓")}
+        </span>
       </div>
       <div className="turntable">
         <span className="turntable-caption">EDGE SWITCH — v{version}</span>
@@ -155,23 +212,33 @@ export function RecordPlayer({
         </button>
         <div className="sleeve-meta">
           <span>{t("当前工作环境")}</span>
-          <span>↗ SSH</span>
+          <span>{current.kind === "local" ? "Windows" : "↗ SSH"}</span>
         </div>
         <h3>{current.name}</h3>
         <p className="sleeve-address">
-          {current.user}@{current.host || t("待配置主机")}:{current.port}
+          {current.kind === "local"
+            ? t("本机 Windows · 无需 SSH")
+            : `${current.user}@${current.host || t("待配置主机")}:${current.port}`}
         </p>
         <div className="sleeve-note">
           <span className="edition-label">{t("LINER NOTES / 环境信息")}</span>
           <p>{current.project}</p>
           <span
             className="connection-indicator"
-            title={t(
-              "这里只统计应用维护的代理和网页隧道；外部 SSH 终端独立连接，不以隧道状态判断 SSH 是否可用。",
-            )}
+            title={
+              current.kind === "local"
+                ? t("本机工具使用已有配置")
+                : t(
+                    "这里只统计应用维护的代理和网页隧道；外部 SSH 终端独立连接，不以隧道状态判断 SSH 是否可用。",
+                  )
+            }
           >
             <i className={connected ? "connected" : ""} />
-            {connected ? t("代理 / 网页隧道已连接") : t("SSH 终端按需连接")}
+            {current.kind === "local"
+              ? t("本机工具使用已有配置")
+              : connected
+                ? t("代理 / 网页隧道已连接")
+                : t("SSH 终端按需连接")}
           </span>
         </div>
         <button

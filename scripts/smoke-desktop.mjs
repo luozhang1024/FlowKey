@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { once } from "node:events";
 import { chromium, expect } from "@playwright/test";
 
@@ -15,6 +16,70 @@ const { version: expectedVersion } = JSON.parse(
 );
 const output = resolve("build/migration", `desktop-${Date.now()}`);
 await mkdir(output, { recursive: true });
+await mkdir(join(output, "native-home/AppData/Local"), { recursive: true });
+await mkdir(join(output, "native-home/AppData/Roaming"), { recursive: true });
+const sessionRoot = join(output, "native-home/.codex/sessions");
+await mkdir(sessionRoot, { recursive: true });
+await writeFile(
+  join(sessionRoot, "smoke-session.jsonl"),
+  [
+    {
+      type: "session_meta",
+      payload: {
+        id: "desktop-smoke",
+        cwd: output,
+        model_provider: "smoke-api",
+        base_instructions: "x".repeat(24000),
+      },
+    },
+    { type: "turn_context", payload: { model: "smoke-model" } },
+    {
+      type: "response_item",
+      payload: {
+        role: "user",
+        content: [{ type: "input_text", text: "桌面会话验证" }],
+      },
+    },
+    {
+      type: "response_item",
+      payload: {
+        role: "assistant",
+        content: [{ type: "output_text", text: "会话读取正常" }],
+      },
+    },
+    {
+      type: "event_msg",
+      timestamp: new Date().toISOString(),
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: {
+            input_tokens: 100,
+            output_tokens: 20,
+            cached_input_tokens: 30,
+          },
+        },
+      },
+    },
+  ]
+    .map(JSON.stringify)
+    .join("\n"),
+);
+await writeFile(
+  join(output, "native-home/.codex/config.toml"),
+  "model_provider='smoke-api'\nmodel='smoke-model'\n[model_providers.smoke-api]\nname='Smoke API'\nbase_url='https://example.com/v1'\n",
+);
+await writeFile(
+  join(output, "native-home/.codex/AGENTS.md"),
+  "# Imported instructions\nPreserve original content.\n",
+);
+const smokeSkill = join(output, "native-home/.codex/skills/smoke-skill");
+await mkdir(join(smokeSkill, "scripts"), { recursive: true });
+await writeFile(
+  join(smokeSkill, "SKILL.md"),
+  "---\nname: Smoke Skill\ndescription: Desktop skill verification\n---\nInstructions\n",
+);
+await writeFile(join(smokeSkill, "scripts/run.py"), "print('fixture')\n");
 const server = createServer();
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
@@ -23,6 +88,14 @@ await new Promise((r) => server.close(r));
 const env = {
   ...process.env,
   LOCALAPPDATA: output,
+  USERPROFILE: join(output, "native-home"),
+  HOME: join(output, "native-home"),
+  CODEX_HOME: join(output, "native-home/.codex"),
+  DSH_HOME: join(output, "native-home/.dsh"),
+  CLAUDE_CONFIG_DIR: join(output, "native-home/.claude"),
+  GEMINI_CLI_HOME: join(output, "native-home"),
+  XDG_DATA_HOME: join(output, "native-home/.local/share"),
+  XDG_CONFIG_HOME: join(output, "native-home/.config"),
   WEBVIEW2_USER_DATA_FOLDER: join(output, "webview"),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
 };
@@ -32,6 +105,9 @@ const child = spawn(exe, [], {
   stdio: ["ignore", "pipe", "pipe"],
 });
 let diagnostics = "";
+child.stdout.on("data", (d) => {
+  diagnostics += d;
+});
 child.stderr.on("data", (d) => {
   diagnostics += d;
 });
@@ -163,6 +239,620 @@ try {
   await page.setViewportSize(originalViewport || { width: 1180, height: 790 });
   let snapshot = await ipc("snapshot");
   expect(snapshot.version).toBe(expectedVersion);
+  expect(snapshot.profiles[0].kind).toBe("local");
+  const nativeConfig = await ipc("native_tool_config", {
+    profileId: snapshot.selected_profile,
+  });
+  expect(nativeConfig.provider).toBe("smoke-api");
+  const proxiedRequests = [];
+  const fixtureProxy = createHttpServer((request, response) => {
+    proxiedRequests.push({
+      url: request.url,
+      auth: request.headers.authorization,
+      proxyAuth: request.headers["proxy-authorization"],
+    });
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ data: [{ id: "proxy-fixture-model" }] }));
+  });
+  fixtureProxy.on("connect", (request, socket) => {
+    proxiedRequests.push({
+      url: request.url,
+      proxyAuth: request.headers["proxy-authorization"],
+    });
+    socket.end("HTTP/1.1 502 Fixture endpoint\r\nConnection: close\r\n\r\n");
+  });
+  fixtureProxy.listen(0, "127.0.0.1");
+  await once(fixtureProxy, "listening");
+  const fixtureProxyPort = fixtureProxy.address().port;
+  try {
+    const network = await ipc("network_settings", {
+      action: "save",
+      payload: {
+        endpoint: `http://127.0.0.1:${fixtureProxyPort}`,
+        username: "fixture",
+        password: "fixture-proxy-secret",
+      },
+    });
+    expect(network.has_password).toBe(true);
+    expect(JSON.stringify(network)).not.toContain("fixture-proxy-secret");
+    // Deliberately reject CONNECT: verify routing without contacting an API or
+    // weakening certificate validation to accommodate a fixture certificate.
+    await expect(
+      ipc("fetch_models", {
+        profileId: snapshot.selected_profile,
+        serviceId: null,
+        baseUrl: "https://models.fixture.invalid/v1",
+        protocol: "responses",
+        key: "fixture-api-key",
+      }),
+    ).rejects.toBeTruthy();
+    expect(proxiedRequests[0].url).toContain("models.fixture.invalid");
+    expect(proxiedRequests[0].proxyAuth).toMatch(/^Basic /);
+    expect(
+      await readFile(join(output, "EdgeSwitchEnterprise/network.json"), "utf8"),
+    ).not.toContain("fixture-proxy-secret");
+  } finally {
+    await ipc("network_settings", {
+      action: "save",
+      payload: { endpoint: "", username: "", password: "" },
+    });
+    await new Promise((resolve) => fixtureProxy.close(resolve));
+  }
+  const localId = snapshot.selected_profile;
+  for (const tool of ["kimi", "grok", "qwen"]) {
+    const entry = {
+      id: { kimi: "d", grok: "e", qwen: "f" }[tool].repeat(32),
+      tool,
+      provider: "custom",
+      scope: "cli",
+      name: `${tool} fixture`,
+      base_url: "https://fixture.example/v1",
+      model: "fixture-model",
+      protocol: tool === "kimi" ? "anthropic" : "chat",
+    };
+    await ipc("save_service", {
+      profileId: localId,
+      entry,
+      key: "fixture-tool-key",
+      remember: true,
+    });
+    await ipc("activate_service", {
+      profileId: localId,
+      serviceId: entry.id,
+      tool,
+    });
+    const task = await ipc("start_task", {
+      profileId: localId,
+      action: "sync_api",
+      payload: { tool },
+    });
+    await expect
+      .poll(
+        async () =>
+          (await ipc("snapshot")).tasks.find((t) => t.id === task.id)?.state,
+      )
+      .toBe("已完成");
+    const configPath = {
+      kimi: ".kimi/config.toml",
+      grok: ".grok/user-settings.json",
+      qwen: ".qwen/settings.json",
+    }[tool];
+    const config = await readFile(
+      join(output, "native-home", configPath),
+      "utf8",
+    );
+    expect(config).toContain("fixture-model");
+    expect(config).toContain("https://fixture.example/v1");
+  }
+  const nativeFile = join(output, "native-home/.codex/config.toml");
+  const nativeBefore = await readFile(nativeFile, "utf8");
+  const officialDraft = await ipc("official_provider", {
+    profileId: localId,
+    tool: "codex",
+    action: "get",
+    payload: {},
+  });
+  await ipc("official_provider", {
+    profileId: localId,
+    tool: "codex",
+    action: "save",
+    payload: {
+      ...officialDraft,
+      name: "OpenAI Official",
+      website: "https://chatgpt.com/codex",
+      note: "fixture",
+      config_text: '[mcp_servers.fixture]\ncommand="node"\n',
+      max_threads: 6,
+    },
+  });
+  expect(await readFile(nativeFile, "utf8")).toBe(nativeBefore);
+  const localProfile = (await ipc("snapshot")).profiles.find(
+    (p) => p.id === localId,
+  );
+  await ipc("save_profile", {
+    profile: { ...localProfile, codex_auth: "chatgpt" },
+  });
+  const activeDraft = await ipc("official_provider", {
+    profileId: localId,
+    tool: "codex",
+    action: "get",
+    payload: {},
+  });
+  await ipc("official_provider", {
+    profileId: localId,
+    tool: "codex",
+    action: "save",
+    payload: {
+      ...activeDraft,
+      name: "OpenAI Official",
+      config_text: '[mcp_servers.fixture]\ncommand="node"\n',
+      max_threads: 6,
+    },
+  });
+  const nativeAfter = await readFile(nativeFile, "utf8");
+  expect(nativeAfter).toContain('forced_login_method = "chatgpt"');
+  expect(nativeAfter).toContain("max_threads = 6");
+  expect(nativeAfter).toContain("model_providers.smoke-api");
+  await ipc("save_profile", { profile: localProfile });
+  await writeFile(nativeFile, nativeBefore);
+  // Occupy the callback port so the real browser task can be exercised without
+  // opening a sign-in page or requesting credentials from the test runner.
+  const callbackBlocker = createServer();
+  const callbackOccupied = new Promise((resolve, reject) => {
+    callbackBlocker.once("listening", () => resolve(true));
+    callbackBlocker.once("error", (error) =>
+      error.code === "EADDRINUSE" ? resolve(false) : reject(error),
+    );
+  });
+  callbackBlocker.listen(1455, "127.0.0.1");
+  const ownsCallbackPort = await callbackOccupied;
+  try {
+    const loginTask = await ipc("start_task", {
+      profileId: localId,
+      action: "login_browser",
+      payload: {},
+    });
+    await expect
+      .poll(
+        async () =>
+          (await ipc("snapshot")).tasks.find((t) => t.id === loginTask.id)
+            ?.state,
+      )
+      .toBe("失败");
+    expect(
+      (await ipc("snapshot")).tasks.find((t) => t.id === loginTask.id).message,
+    ).toContain("1455");
+  } finally {
+    if (ownsCallbackPort)
+      await new Promise((resolve) => callbackBlocker.close(resolve));
+  }
+  const statusTask = await ipc("start_task", {
+    profileId: localId,
+    action: "auth_status",
+    payload: {},
+  });
+  await expect
+    .poll(
+      async () =>
+        (await ipc("snapshot")).tasks.find((t) => t.id === statusTask.id)
+          ?.state,
+    )
+    .toBe("已完成");
+  const skillsArgs = { profileId: localId, payload: {} };
+  const authFixture = join(output, "native-home/.codex/auth.json");
+  await writeFile(
+    authFixture,
+    JSON.stringify({
+      OPENAI_API_KEY: "fixture-api-key",
+      tokens: { access_token: "fixture-token" },
+      auth_mode: "chatgpt",
+      last_refresh: "2026-11-13",
+    }),
+  );
+  await ipc("logout_account", { profileId: localId, tool: "codex" });
+  expect(JSON.parse(await readFile(authFixture, "utf8"))).toEqual({
+    OPENAI_API_KEY: "fixture-api-key",
+  });
+  const harnessHome = join(output, "native-home/.dsh");
+  await mkdir(harnessHome, { recursive: true });
+  const harnessFixture = join(harnessHome, ".credentials.yaml");
+  await writeFile(
+    harnessFixture,
+    JSON.stringify({
+      version: 1,
+      records: {
+        "deepseek-account-platform/default": { kind: "grant", payload: {} },
+        "unrelated-account": { kind: "fixture", payload: { keep: true } },
+      },
+    }),
+  );
+  await ipc("logout_account", { profileId: localId, tool: "harness" });
+  const remainingCredentials = await readFile(harnessFixture, "utf8");
+  expect(remainingCredentials).not.toContain(
+    "deepseek-account-platform/default",
+  );
+  expect(remainingCredentials).toContain("unrelated-account");
+  let skillList = await ipc("skills_request", {
+    ...skillsArgs,
+    action: "list",
+  });
+  expect(skillList.candidates.some((s) => s.id === "smoke-skill")).toBe(true);
+  await navigate("Skills 技能");
+  await expect(
+    page.getByRole("heading", { name: "还没有 Skill" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "添加 Skill" }).click();
+  await checkVisuals("skills-empty-menu");
+  await page.getByRole("menuitem", { name: /导入本机已有/ }).click();
+  const skillDialog = page.getByRole("dialog", { name: "导入本机已有" });
+  await skillDialog
+    .locator("article")
+    .filter({ hasText: "Smoke Skill" })
+    .getByRole("button", { name: "导入", exact: true })
+    .click();
+  await expect(
+    skillDialog.locator("article").filter({ hasText: "Smoke Skill" }),
+  ).toHaveCount(0);
+  await skillDialog.getByRole("button", { name: "关闭", exact: true }).click();
+  const claudeSkillSwitch = page.getByRole("switch", {
+    name: "Smoke Skill · Claude Code",
+  });
+  await claudeSkillSwitch.click();
+  await expect(claudeSkillSwitch).toBeChecked();
+  const deployedSkill = join(
+    output,
+    "native-home/.claude/skills/smoke-skill/scripts/run.py",
+  );
+  expect(await readFile(deployedSkill, "utf8")).toBe("print('fixture')\n");
+  await checkVisuals("skills-installed");
+  await claudeSkillSwitch.click();
+  await expect(claudeSkillSwitch).not.toBeChecked();
+  expect(await readFile(join(smokeSkill, "SKILL.md"), "utf8")).toContain(
+    "Instructions",
+  );
+  skillList = await ipc("skills_request", { ...skillsArgs, action: "list" });
+  expect(skillList.skills.find((s) => s.id === "smoke-skill").enabled).toEqual([
+    "codex",
+  ]);
+  const skillZip = join(output, "skill-fixture.zip");
+  await writeFile(
+    skillZip,
+    Buffer.from(
+      "UEsDBBQAAAAAAE5fbV1J4mc+JAAAACQAAAASAAAAemlwLXNraWxsL1NLSUxMLm1kLS0tCm5hbWU6IFpJUCBTa2lsbAotLS0KSW5zdHJ1Y3Rpb25zUEsBAhQAFAAAAAAATl9tXUniZz4kAAAAJAAAABIAAAAAAAAAAAAAAIABAAAAAHppcC1za2lsbC9TS0lMTC5tZFBLBQYAAAAAAQABAEAAAABUAAAAAAA=",
+      "base64",
+    ),
+  );
+  expect(
+    await ipc("skills_request", {
+      profileId: localId,
+      action: "install_zip",
+      payload: { path: skillZip },
+    }),
+  ).toEqual({ installed: 1, skipped: 0 });
+  expect(
+    await ipc("skills_request", {
+      profileId: localId,
+      action: "install_zip",
+      payload: { path: skillZip },
+    }),
+  ).toEqual({ installed: 0, skipped: 1 });
+  const nativeUsage = await ipc("query_usage", {
+    profileId: snapshot.selected_profile,
+    start: Date.now() / 1000 - 86400,
+    end: Date.now() / 1000 + 86400,
+    tool: null,
+    provider: null,
+    model: null,
+    page: 0,
+  });
+  expect(nativeUsage.totals.input).toBe(70);
+  expect(nativeUsage.totals.cached).toBe(30);
+  expect(nativeUsage.totals.output).toBe(20);
+  const nativeSessions = await ipc("query_sessions", {
+    profileId: snapshot.selected_profile,
+    key: null,
+  });
+  expect(nativeSessions.sessions[0].project).toBe(output);
+  expect(nativeSessions.sessions[0].provider).toBe("smoke-api");
+  expect(nativeSessions.sessions[0].usage.requests).toBe(1);
+  await navigate("工具安装");
+  await expect(page.locator(".ti-row")).toHaveCount(12);
+  await expect(page.locator(".ti-page")).toHaveAttribute("aria-busy", "false", {
+    timeout: 95000,
+  });
+  await page
+    .getByRole("combobox", { name: "工具分类", exact: true })
+    .selectOption("ai");
+  await expect(page.locator(".ti-row")).toHaveCount(9);
+  const visibilitySwitch = page.getByRole("switch", {
+    name: "在模型服务中显示 Claude Code",
+    exact: true,
+  });
+  await visibilitySwitch.click();
+  await expect(visibilitySwitch).not.toBeChecked();
+  await navigate("模型服务");
+  for (const name of [
+    "Kimi Code",
+    "Grok CLI",
+    "Qwen Code",
+    "GitHub Copilot CLI",
+  ]) {
+    await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
+  }
+  expect(
+    await page
+      .locator(".profile")
+      .evaluateAll((rows) =>
+        rows.every(
+          (row) => !/^\d/.test(getComputedStyle(row, "::before").content),
+        ),
+      ),
+  ).toBe(true);
+  await expect(
+    page.getByRole("tab", { name: "Claude Code", exact: true }),
+  ).toHaveCount(0);
+  await navigate("工具安装");
+  await page
+    .getByRole("switch", { name: "在模型服务中显示 Claude Code", exact: true })
+    .click();
+  await expect(visibilitySwitch).toBeChecked();
+  await page
+    .getByRole("combobox", { name: "工具分类", exact: true })
+    .selectOption("all");
+  await expect(
+    page.getByRole("button", { name: "安装独立 Node.js", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.locator(".ti-page")).toHaveAttribute("aria-busy", "false", {
+    timeout: 95000,
+  });
+  await checkVisuals("tools-local");
+  await navigate("使用统计");
+  await page.getByRole("button", { name: "设置单价", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "计价供应商", exact: true })
+    .fill("smoke-api");
+  await page
+    .getByRole("combobox", { name: "计价模型", exact: true })
+    .fill("smoke-model");
+  await page
+    .getByRole("spinbutton", { name: "新增输入单价", exact: true })
+    .fill("2");
+  await page
+    .getByRole("spinbutton", { name: "输出单价", exact: true })
+    .fill("10");
+  await page
+    .getByRole("spinbutton", { name: "缓存读取单价", exact: true })
+    .fill("0.1");
+  await page
+    .getByRole("spinbutton", { name: "缓存写入单价", exact: true })
+    .fill("0");
+  await page.getByRole("button", { name: "保存单价", exact: true }).click();
+  await expect(page.locator(".usage-cost-coverage")).toContainText("估算 1");
+  await expect(page.locator(".usage-metrics")).toContainText("$0.0003");
+  const pricedUsage = await ipc("query_usage", {
+    profileId: snapshot.selected_profile,
+    start: Date.now() / 1000 - 86400,
+    end: Date.now() / 1000 + 86400,
+    tool: null,
+    provider: null,
+    model: null,
+    page: 0,
+  });
+  expect(pricedUsage.totals.cost).toBeCloseTo(0.000343, 9);
+  expect(pricedUsage.totals.estimated).toBe(1);
+  expect(pricedUsage.totals.unpriced).toBe(0);
+  await checkVisuals("usage-cost-pricing");
+  await page.getByRole("button", { name: "恢复参考单价", exact: true }).click();
+  await expect(page.locator(".usage-cost-coverage")).toContainText("未计价 1");
+  await navigate("模型服务");
+  await expect(
+    page.getByRole("region", { name: "本机 Codex 配置" }),
+  ).toContainText("Smoke API");
+  await expect(
+    page.getByRole("region", { name: "本机 Codex 配置" }),
+  ).toContainText("smoke-model");
+  await checkVisuals("native-codex-config");
+  await page
+    .getByRole("button", { name: "编辑 / 导入 auth.json", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("config.toml (TOML)", { exact: true }),
+  ).toBeEditable();
+  await expect(
+    page.getByLabel("子代理并发上限", { exact: true }),
+  ).toBeVisible();
+  await checkVisuals("official-codex-editor");
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("tab", { name: "Claude Code", exact: true }).click();
+  await page
+    .getByRole("button", { name: "编辑官方供应商", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("settings.json (JSON)", { exact: true }),
+  ).toBeEditable();
+  await checkVisuals("official-claude-editor");
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("tab", { name: "Codex", exact: true }).click();
+  const nativeCard = page.getByRole("region", { name: "本机 Codex 配置" });
+  await expect(
+    nativeCard.getByRole("button", { name: "编辑本机供应商" }),
+  ).toBeVisible();
+  await nativeCard.getByRole("button", { name: "编辑本机供应商" }).click();
+  await page
+    .getByRole("textbox", { name: "名称", exact: true })
+    .fill("Smoke API Edited");
+  await nativeCard.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(nativeCard).toContainText("Smoke API Edited");
+  expect(
+    await readFile(join(output, "native-home/.codex/config.toml"), "utf8"),
+  ).toContain("Smoke API Edited");
+  // The remaining source/session checks continue using the same provider id.
+  await ipc("native_provider_action", {
+    profileId: localId,
+    action: "duplicate",
+    payload: { provider: "smoke-api" },
+  });
+  expect(
+    (await ipc("snapshot")).services[localId].some(
+      (s) => s.name === "Smoke API Edited 副本",
+    ),
+  ).toBe(true);
+  await navigate("使用统计");
+  await page
+    .getByRole("combobox", { name: "统计时间范围" })
+    .selectOption("all");
+  await expect(
+    page.getByRole("region", { name: "全部用量热力图" }),
+  ).toBeVisible();
+  expect(await page.locator(".heatmap-cell").count()).toBeGreaterThanOrEqual(
+    365,
+  );
+  await checkVisuals("usage-all-heatmap");
+  await navigate("工具安装");
+  for (const name of [
+    "Kimi Code",
+    "Grok CLI",
+    "Qwen Code",
+    "GitHub Copilot CLI",
+  ])
+    await expect(
+      page.locator(".ti-row").filter({ hasText: name }),
+    ).toBeVisible();
+  await checkVisuals("coding-tool-catalog");
+  await page.getByRole("button", { name: "← 返回唱片台" }).click();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("tab", { name: "高级", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "全局出站代理" }),
+  ).toBeVisible();
+  await checkVisuals("global-network-settings");
+  await page.keyboard.press("Escape");
+  await navigate("会话中心");
+  await expect(page.locator(".sc-session-row")).toContainText("120 Tokens");
+  await page.getByRole("button", { name: /桌面会话验证/ }).click();
+  await expect(page.locator(".session-messages")).toContainText("会话读取正常");
+  await expect(page.locator(".sc-session-meta")).toContainText("smoke-api");
+  await expect(page.locator(".sc-session-meta")).toContainText("120 Tokens");
+  await checkVisuals("sessions-native");
+  await page.keyboard.press("Escape");
+  await navigate("提示词组");
+  await expect(page.locator(".pg-row")).toHaveCount(1);
+  await expect(page.locator(".pg-row")).toContainText("已启用");
+  await expect(page.locator(".pg-target")).toContainText("AGENTS.md");
+  await page
+    .getByRole("button", { name: "＋ 添加提示词", exact: true })
+    .click();
+  await page
+    .getByRole("textbox", { name: "提示词名称", exact: true })
+    .fill("桌面提示词验证");
+  await page
+    .getByRole("textbox", { name: "提示词说明", exact: true })
+    .fill("验证新增、编辑和工具隔离");
+  await page
+    .getByRole("textbox", { name: "提示词正文", exact: true })
+    .fill("# Test instructions\nUse Chinese.\n");
+  await checkVisuals("prompts-editor");
+  await page.getByRole("button", { name: "添加", exact: true }).click();
+  await expect(page.locator(".pg-row")).toHaveCount(2);
+  const promptRow = page
+    .locator(".pg-row")
+    .filter({ hasText: "桌面提示词验证" });
+  await promptRow.getByRole("button", { name: "启用", exact: true }).click();
+  await expect(promptRow).toContainText("已启用");
+  expect(
+    await readFile(join(output, "native-home/.codex/AGENTS.md"), "utf8"),
+  ).toBe("# Test instructions\nUse Chinese.\n");
+  await checkVisuals("prompts-list");
+  await page
+    .getByRole("textbox", { name: "搜索提示词", exact: true })
+    .fill("不存在的提示词");
+  await expect(page.locator(".pg-row")).toHaveCount(0);
+  await page
+    .getByRole("textbox", { name: "搜索提示词", exact: true })
+    .fill("Use Chinese");
+  await expect(page.locator(".pg-row")).toHaveCount(1);
+  await page.getByRole("textbox", { name: "搜索提示词", exact: true }).fill("");
+  await promptRow
+    .getByRole("button", { name: "编辑提示词 桌面提示词验证", exact: true })
+    .click();
+  await page
+    .getByRole("textbox", { name: "提示词正文", exact: true })
+    .fill("# Updated instructions\n");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.locator(".pg-editor")).toHaveCount(0);
+  expect(
+    await readFile(join(output, "native-home/.codex/AGENTS.md"), "utf8"),
+  ).toBe("# Updated instructions\n");
+  await promptRow.getByRole("button", { name: "停用", exact: true }).click();
+  await expect(page.locator(".pg-row.enabled")).toHaveCount(0);
+  expect(
+    await readFile(join(output, "native-home/.codex/AGENTS.md"), "utf8"),
+  ).toBe("");
+  await page
+    .getByRole("combobox", { name: "提示词工具", exact: true })
+    .selectOption("claude");
+  await expect(page.locator(".pg-row")).toHaveCount(0);
+  await expect(page.locator(".pg-target")).toContainText("CLAUDE.md");
+  await page
+    .getByRole("combobox", { name: "提示词工具", exact: true })
+    .selectOption("codex");
+  await expect(page.locator(".pg-row")).toHaveCount(2);
+  const promptArgs = {
+    profileId: snapshot.selected_profile,
+    tool: "codex",
+    action: "list",
+    id: null,
+    prompt: null,
+    revision: null,
+  };
+  const savedPrompts = await ipc("prompt_library", promptArgs);
+  expect(savedPrompts.active).toBeNull();
+  expect(
+    savedPrompts.prompts.find((p) => p.name === "桌面提示词验证").content,
+  ).toBe("# Updated instructions\n");
+  await writeFile(
+    join(output, "native-home/.codex/AGENTS.md"),
+    "External edit\n",
+  );
+  let staleRejected = false;
+  try {
+    await ipc("prompt_library", {
+      ...promptArgs,
+      action: "enable",
+      id: savedPrompts.prompts[0].id,
+      revision: savedPrompts.revision,
+    });
+  } catch {
+    staleRejected = true;
+  }
+  expect(staleRejected).toBe(true);
+  expect(
+    await readFile(join(output, "native-home/.codex/AGENTS.md"), "utf8"),
+  ).toBe("External edit\n");
+  const refreshed = await ipc("prompt_library", promptArgs);
+  expect(refreshed.prompts.some((p) => p.content === "External edit\n")).toBe(
+    true,
+  );
+  const inactivePrompt = refreshed.prompts.find(
+    (p) => p.name === "桌面提示词验证",
+  );
+  const deletedPrompt = await ipc("prompt_library", {
+    ...promptArgs,
+    action: "delete",
+    id: inactivePrompt.id,
+    revision: refreshed.revision,
+  });
+  expect(deletedPrompt.prompts.some((p) => p.id === inactivePrompt.id)).toBe(
+    false,
+  );
+  expect(
+    await readFile(join(output, "native-home/.codex/AGENTS.md"), "utf8"),
+  ).toBe("External edit\n");
+  const reopenedPrompts = await ipc("prompt_library", promptArgs);
+  expect(reopenedPrompts.prompts.some((p) => p.id === inactivePrompt.id)).toBe(
+    false,
+  );
+  await page.getByRole("button", { name: "← 返回唱片台", exact: true }).click();
   let rejectedUnauthenticated = false;
   try {
     await ipc("activate_service", {
@@ -171,7 +861,7 @@ try {
       tool: "codex",
     });
   } catch (error) {
-    rejectedUnauthenticated = String(error).includes("认证");
+    rejectedUnauthenticated = String(error).includes("授权中心");
   }
   expect(rejectedUnauthenticated).toBe(true);
   await page.getByRole("button", { name: "打开导航" }).click();
@@ -186,24 +876,37 @@ try {
   await page.keyboard.press("Escape");
   const profile = {
     ...snapshot.profiles[0],
+    id: "d".repeat(32),
+    kind: "ssh",
+    user: "developer",
+    project: "/home/developer/project",
     name: "桌面冒烟环境",
     host: "192.0.2.1",
     port: 22,
   };
   await ipc("save_profile", { profile });
+  await ipc("select_profile", { id: profile.id });
+  await ipc("reorder_items", {
+    kind: "profiles",
+    ids: [profile.id, snapshot.selected_profile],
+  });
   await navigate("工作环境");
   await expect(
     page.locator(".profile b").filter({ hasText: "桌面冒烟环境" }),
   ).toBeVisible();
   await checkVisuals("environments");
   await page.locator(".profile-list .profile").first().hover();
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
+  await page
+    .locator(".profile-list .profile")
+    .first()
+    .getByRole("button", { name: "编辑", exact: true })
+    .click();
   await checkVisuals("environment-dialog");
   await page.getByLabel("SSH 端口", { exact: true }).fill("2222");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.locator("dialog:not(.workspace-sheet)")).toHaveCount(0);
   snapshot = await ipc("snapshot");
-  expect(snapshot.profiles[0].port).toBe(2222);
+  expect(snapshot.profiles.find((p) => p.id === profile.id).port).toBe(2222);
   await navigate("模型服务");
   await checkVisuals("models-official");
   await page.getByRole("button", { name: "添加服务", exact: true }).click();
@@ -264,7 +967,7 @@ try {
     .locator(".service-card")
     .filter({ has: page.getByText("冒烟 API", { exact: true }) });
   await page.mouse.move(0, 0);
-  await expect(row.locator(".service-actions")).toHaveCSS("opacity", "0");
+  await expect(row.locator(".service-actions")).toHaveCSS("opacity", "1");
   await row.hover();
   await expect(row.locator(".service-actions")).toHaveCSS("opacity", "1");
   await expect(
@@ -308,7 +1011,9 @@ try {
     serviceId: service.id,
   });
   const updated = await ipc("snapshot");
-  expect(updated.profiles[0].model).toBe("smoke-model");
+  expect(updated.profiles.find((p) => p.id === profile.id).model).toBe(
+    "smoke-model",
+  );
   const task = await ipc("start_task", {
     profileId: profile.id,
     action: "diagnose",
@@ -341,7 +1046,9 @@ try {
     key: null,
     remember: true,
   });
-  expect((await ipc("snapshot")).profiles[0].model).toBe("updated-smoke-model");
+  expect(
+    (await ipc("snapshot")).profiles.find((p) => p.id === profile.id).model,
+  ).toBe("updated-smoke-model");
   await expect(page.locator(".service-card")).toContainText([
     "OpenAI Official",
     "updated-smoke-model",
@@ -358,7 +1065,9 @@ try {
   expect((await ipc("snapshot")).official[profile.id].name).toBe("冒烟账号");
   await ipc("delete_official", { profileId: profile.id });
   expect((await ipc("snapshot")).official[profile.id]).toBeUndefined();
-  const codexBefore = (await ipc("snapshot")).profiles[0];
+  const codexBefore = (await ipc("snapshot")).profiles.find(
+    (p) => p.id === profile.id,
+  );
   const toolServices = [];
   for (const [tool, name, provider] of [
     ["claude", "Claude Code", "anthropic"],
@@ -372,7 +1081,7 @@ try {
       .locator("dialog:not(.workspace-sheet)")
       .getByRole("button", {
         name: {
-          claude: "Claude Official",
+          claude: "Anthropic API",
           harness: "DeepSeek Official",
           gemini: "Gemini Official",
           opencode: "OpenCode Zen",
@@ -403,9 +1112,15 @@ try {
     );
     expect(entry.tool).toBe(tool);
     expect(entry.provider).toBe(provider);
-    expect(state.profiles[0].tool_services[tool]).toBe(entry.id);
-    expect(state.profiles[0].active_api).toBe(codexBefore.active_api);
-    expect(state.profiles[0].codex_auth).toBe(codexBefore.codex_auth);
+    expect(
+      state.profiles.find((p) => p.id === profile.id).tool_services[tool],
+    ).toBe(entry.id);
+    expect(state.profiles.find((p) => p.id === profile.id).active_api).toBe(
+      codexBefore.active_api,
+    );
+    expect(state.profiles.find((p) => p.id === profile.id).codex_auth).toBe(
+      codexBefore.codex_auth,
+    );
     expect(JSON.stringify(state)).not.toContain("smoke-only-not-a-real-key");
     toolServices.push(entry);
     await checkVisuals(`models-${tool}`);
@@ -454,7 +1169,7 @@ try {
     await sharedRow.hover();
     await sharedRow.getByRole("button", { name: "启用", exact: true }).click();
     await expect(sharedRow.locator(".active-badge")).toHaveText("使用中");
-    const p = (await ipc("snapshot")).profiles[0];
+    const p = (await ipc("snapshot")).profiles.find((p) => p.id === profile.id);
     expect(tool === "codex" ? p.active_api : p.tool_services[tool]).toBe(
       shared.id,
     );
@@ -466,24 +1181,26 @@ try {
     serviceId: deletedTool.id,
   });
   expect(
-    (await ipc("snapshot")).profiles[0].tool_services.opencode,
+    (await ipc("snapshot")).profiles.find((p) => p.id === profile.id)
+      .tool_services.opencode,
   ).toBeUndefined();
   await navigate("工作环境");
   await page.locator(".profile-list .profile").first().hover();
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
-  await page.getByRole("tab", { name: "AI 工具", exact: true }).click();
+  await page
+    .locator(".profile-list .profile")
+    .first()
+    .getByRole("button", { name: "编辑", exact: true })
+    .click();
   await expect(
-    page
-      .getByRole("dialog", { name: "编辑工作环境", exact: true })
-      .getByRole("button", { name: "打开 VS Code", exact: true }),
+    page.getByRole("tab", { name: "代理连接", exact: true }),
+  ).toHaveCount(0);
+  await checkVisuals("environment-editor");
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await navigate("工具安装");
+  await expect(
+    page.getByRole("button", { name: "打开 VS Code", exact: true }),
   ).toBeVisible();
   await checkVisuals("tools");
-  await page.getByRole("tab", { name: "代理连接", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "连接代理", exact: true }),
-  ).toBeVisible();
-  await checkVisuals("proxy");
-  await page.getByRole("button", { name: "取消", exact: true }).click();
   await page.getByRole("button", { name: "← 返回唱片台", exact: true }).click();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await expect(
@@ -532,9 +1249,17 @@ try {
     .poll(async () => (await ipc("snapshot")).preferences.motion)
     .toBe(false);
   await checkVisuals("settings-general");
-  await page.getByRole("tab", { name: "认证", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "登录 ChatGPT", exact: true }),
+    page.getByRole("tab", { name: "授权中心", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "使用统计", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "授权中心", exact: true }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "ChatGPT", exact: true })
+      .getByRole("button", { name: "添加账号", exact: true }),
   ).toBeVisible();
   await checkVisuals("settings-auth");
   await page.getByRole("button", { name: "← 返回唱片台", exact: true }).click();

@@ -32,11 +32,17 @@ import "./style.css";
 import "./studio.css";
 import { ModelServices } from "./ModelServices";
 import { ProviderPage } from "./ProviderPage";
+import { OfficialProviderEditor } from "./OfficialProviderEditor";
 import { ServiceEditor } from "./ServiceEditor";
 import { RecordPlayer } from "./RecordPlayer";
 import { WindowControls } from "./WindowControls";
 import { ScrollList } from "./ScrollList";
 import { SettingsPage, SettingsTab } from "./SettingsPage";
+import { UsagePage } from "./UsagePage";
+import { ToolInstallation } from "./ToolInstallation";
+import { PromptGroups } from "./PromptGroups";
+import { SkillsPage } from "./SkillsPage";
+import { SessionCenter } from "./SessionCenter";
 import { ActionIcon } from "./ActionIcon";
 import { tools } from "./catalog";
 import { ToolId } from "./types";
@@ -54,6 +60,37 @@ const navigation = [
     label: "模型服务",
     icon: modelIcon,
     description: "管理 API 与官方账号，随时切换所需模型。",
+  },
+  {
+    id: "auth",
+    label: "授权中心",
+    icon: "",
+    description: "管理工具账号授权。",
+  },
+  {
+    id: "tools",
+    label: "工具安装",
+    icon: toolsIcon,
+    description: "为当前环境安装与维护 AI 工具。",
+  },
+  {
+    id: "prompts",
+    label: "提示词组",
+    icon: "",
+    description: "管理工具的长期提示词。",
+  },
+  { id: "usage", label: "使用统计", icon: "", description: "查询模型用量。" },
+  {
+    id: "skills",
+    label: "Skills 技能",
+    icon: "",
+    description: "发现、安装并管理工具技能。",
+  },
+  {
+    id: "sessions",
+    label: "会话中心",
+    icon: "",
+    description: "浏览工具会话与对话记录。",
   },
 ];
 const actionIcons: Record<string, string> = {
@@ -112,11 +149,8 @@ export function App() {
   const [taskProgress, setTaskProgress] = useState<Record<string, string[]>>(
     {},
   );
-  const [editorTab, setEditorTab] = useState("connection");
-  useEffect(() => setEditorTab("connection"), [editing?.id]);
   const [service, setService] = useState<Service | null>(null);
   const [official, setOfficial] = useState<Official | null>(null);
-  const [authPath, setAuthPath] = useState("");
   const [message, setMessage] = useState("就绪");
   const [pending, setPending] = useState(false);
   const refreshInFlight = useRef(false);
@@ -183,11 +217,15 @@ export function App() {
     };
   }, [load]);
   async function command(name: string, args: Record<string, unknown> = {}) {
+    const inlineAuth =
+      name === "start_task" &&
+      ["login_browser", "harness_login"].includes(String(args.action));
     setPending(true);
     try {
-      if (name === "start_task") setFeedback({ title: "正在提交任务…" });
+      if (name === "start_task" && !inlineAuth)
+        setFeedback({ title: "正在提交任务…" });
       const result = await invoke<Task | null>(name, args);
-      if (name === "start_task")
+      if (name === "start_task" && !inlineAuth)
         setFeedback({ id: result?.id, title: result?.label || "任务进度" });
       setMessage("操作已提交");
       await load();
@@ -286,7 +324,7 @@ export function App() {
       {t(label)}
     </button>
   );
-  async function choose(action: string) {
+  async function choose(action: string, useCurrent = false) {
     try {
       const path = await open({
         multiple: false,
@@ -295,8 +333,10 @@ export function App() {
             ? t("选择 VS Code 的 Code.exe")
             : t("选择 Server tar.gz 安装包"),
       });
-      if (typeof path === "string")
-        await configureEnvironment(action, { path });
+      if (typeof path === "string") {
+        if (useCurrent) await run(action, { path });
+        else await configureEnvironment(action, { path });
+      }
     } catch (e) {
       setMessage(String(e));
     }
@@ -312,8 +352,11 @@ export function App() {
   function selectProvider(preset: Service | "official") {
     if (preset === "official") {
       setService(null);
-      setAuthPath("");
-      setOfficial({ name: "OpenAI Official", ...data!.official[current.id] });
+      setOfficial(
+        modelTool === "claude"
+          ? { tool: "claude", name: "Claude Official" }
+          : { name: "OpenAI Official", ...data!.official[current.id] },
+      );
     } else {
       setOfficial(null);
       setService({ ...preset, id: service?.id || preset.id });
@@ -380,6 +423,10 @@ export function App() {
           connected={currentConnections.some(([, c]) => c.state === "已连接")}
           run={run}
           preferences={preferences}
+          launchOrder={data.list_order?.quick_launch}
+          onOrder={(ids) =>
+            command("reorder_items", { kind: "quick_launch", ids })
+          }
           onNavigate={() => setTab("models")}
           onEnvironment={() => setTab("connect")}
           onProject={() => void command("open_project_page")}
@@ -422,27 +469,138 @@ export function App() {
                     aria-current={tab === id ? "page" : undefined}
                     onClick={() => setTab(id)}
                   >
-                    <AssetIcon src={icon} />
+                    {id === "auth" ||
+                    id === "usage" ||
+                    id === "sessions" ||
+                    id === "prompts" ||
+                    id === "skills" ? (
+                      <ActionIcon
+                        name={
+                          id === "skills"
+                            ? "skills"
+                            : id === "prompts"
+                              ? "prompts"
+                              : id === "auth"
+                                ? "authorization"
+                                : id === "sessions"
+                                  ? "logs"
+                                  : "usage"
+                        }
+                      />
+                    ) : (
+                      <AssetIcon src={icon} />
+                    )}
                     {t(label)}
                   </button>
                 ))}
               </nav>
             </aside>
-            <div className="management-content">
+            <div
+              className={`management-content ${tab === "sessions" ? "sc-content" : ""}`}
+            >
               <div className="management-notice" role="status">
                 {t(message)}
               </div>
-              {tab === "settings" && (
+              {tab === "tools" && (
+                <>
+                  <ToolInstallation
+                    current={current}
+                    busy={busy}
+                    revision={data.tasks
+                      .filter((task) => task.profile_id === current.id)
+                      .map((task) => `${task.id}:${task.state}`)
+                      .join(",")}
+                    command={command}
+                    run={run}
+                  />
+                  {current.kind !== "local" && (
+                    <section>
+                      {" "}
+                      <div className="panel">
+                        <h2>{t("启动与服务")}</h2>
+                        <div className="buttons">
+                          {button("打开 Codex", "codex")}
+                          {button("打开 Harness 网页", "harness")}
+                          {button("停止 Harness", "harness_stop")}
+                          {button("打开 VS Code", "vscode")}
+                          {button("打开 SSH 终端", "ssh_console")}
+                        </div>
+                        <p>
+                          Harness：
+                          {current.harness_background
+                            ? t("退出工作台后保留板卡后台服务")
+                            : t("退出工作台时停止服务")}
+                          {t("。关闭主窗口仅缩至托盘。")}
+                        </p>
+                      </div>
+                      <div className="panel">
+                        <h2>{t("编辑器维护")}</h2>
+                        <p>
+                          {t(
+                            "选择已安装的 Code.exe 创建固定副本。独立设置不会覆盖日常 VS Code 配置，导入服务端仍需通过官方 SHA-256 校验。",
+                          )}
+                        </p>
+                        <div className="buttons">
+                          <button
+                            disabled={busy}
+                            onClick={() => void choose("editor_pin", true)}
+                          >
+                            <AssetIcon src={vscodeIcon} />
+                            {t("选择并固定 Code.exe")}
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() => void choose("import_server", true)}
+                          >
+                            <AssetIcon src={vscodeIcon} />
+                            {t("导入 Server 安装包")}
+                          </button>
+                          {button("读取连接诊断", "vscode_diagnostics")}
+                        </div>
+                      </div>
+                    </section>
+                  )}
+                </>
+              )}
+              {tab === "skills" && (
+                <SkillsPage
+                  key={current.id}
+                  profileId={current.id}
+                  environment={current.name}
+                />
+              )}
+              {tab === "prompts" && (
+                <PromptGroups
+                  key={current.id}
+                  profileId={current.id}
+                  environment={current.name}
+                />
+              )}
+              {tab === "usage" && (
+                <UsagePage
+                  key={current.id}
+                  profileId={current.id}
+                  environment={current.name}
+                />
+              )}
+              {tab === "sessions" && (
+                <SessionCenter
+                  key={current.id}
+                  profileId={current.id}
+                  environment={current.name}
+                  onTerminal={() => void run("ssh_console")}
+                />
+              )}
+              {(tab === "settings" || tab === "auth") && (
                 <SettingsPage
                   data={data}
                   current={current}
                   busy={busy}
-                  tab={settingsTab}
+                  tab={tab === "auth" ? "auth" : settingsTab}
                   onTab={setSettingsTab}
                   command={command}
                   run={run}
                   onOfficial={(entry) => {
-                    setAuthPath("");
                     setOfficial(entry);
                   }}
                   onEdit={() => setEditing({ ...current })}
@@ -450,8 +608,8 @@ export function App() {
                     setSettingsTab("logs");
                     setTab("settings");
                   }}
-                  onModels={() => {
-                    setModelTool("codex");
+                  onModels={(tool = "codex") => {
+                    setModelTool(tool);
                     setTab("models");
                   }}
                   checkOnOpen={checkOnOpen}
@@ -538,7 +696,11 @@ export function App() {
                     <Card
                       title={t("工程目录")}
                       value={current.project}
-                      detail={current.identity || t("使用系统 SSH 身份")}
+                      detail={
+                        current.kind === "local"
+                          ? t("本机工具使用已有配置")
+                          : current.identity || t("使用系统 SSH 身份")
+                      }
                     />
                     <Card
                       title={t("模型服务")}
@@ -552,17 +714,25 @@ export function App() {
                     <Card
                       title={t("连接")}
                       value={
-                        currentConnections
-                          .map(([, c]) => c.state)
-                          .join(" / ") || t("尚未建立隧道")
+                        current.kind === "local"
+                          ? "Windows"
+                          : currentConnections
+                              .map(([, c]) => c.state)
+                              .join(" / ") || t("尚未建立隧道")
                       }
-                      detail={t(
-                        "这里只统计代理和网页隧道；SSH 终端独立连接，可检查设备验证 SSH 是否可用",
-                      )}
+                      detail={
+                        current.kind === "local"
+                          ? t("本机 Windows · 无需 SSH")
+                          : t(
+                              "这里只统计代理和网页隧道；SSH 终端独立连接，可检查设备验证 SSH 是否可用",
+                            )
+                      }
                     />
                   </div>
                   <p className="info-address">
-                    {current.user}@{current.host}:{current.port}
+                    {current.kind === "local"
+                      ? t("本机 Windows · 无需 SSH")
+                      : `${current.user}@${current.host}:${current.port}`}
                   </p>
                 </>
               )}
@@ -616,7 +786,9 @@ export function App() {
                           <div>
                             <b>{p.name}</b>
                             <p>
-                              {p.user}@{p.host}:{p.port}
+                              {p.kind === "local"
+                                ? t("本机 Windows · 无需 SSH")
+                                : `${p.user}@${p.host}:${p.port}`}
                             </p>
                             <small>{p.project}</small>
                           </div>
@@ -654,7 +826,11 @@ export function App() {
                             <button
                               title={t("删除")}
                               aria-label={t("删除")}
-                              disabled={pending || data.profiles.length <= 1}
+                              disabled={
+                                pending ||
+                                data.profiles.length <= 1 ||
+                                p.kind === "local"
+                              }
                               onClick={() =>
                                 void remove(
                                   "delete_profile",
@@ -671,180 +847,60 @@ export function App() {
                     )}
                   </ScrollList>
                   <div className="buttons">
-                    {button("配置 SSH 登录", "setup_ssh")}
-                    {button("打开 SSH 终端", "ssh_console")}
+                    {current.kind !== "local" &&
+                      button("配置 SSH 登录", "setup_ssh")}
+                    {button(
+                      current.kind === "local"
+                        ? "打开本机终端"
+                        : "打开 SSH 终端",
+                      "ssh_console",
+                    )}
                     {button("检查设备", "diagnose")}
                   </div>
                 </section>
               )}
               {tab === "models" && (
-                <ModelServices
-                  data={data}
-                  current={current}
-                  tool={modelTool}
-                  busy={busy}
-                  onTool={setModelTool}
-                  command={command}
-                  run={run}
-                  remove={remove}
-                  onEdit={(entry) => {
-                    setService(entry);
-                  }}
-                  onOfficial={(entry) => {
-                    setAuthPath("");
-                    setOfficial(entry);
-                  }}
-                  onAuthenticate={() => {
-                    setSettingsTab("auth");
-                    setCheckOnOpen(false);
-                    setTab("settings");
-                  }}
-                />
+                <>
+                  {current.kind === "local" && (
+                    <p role="note">
+                      {t(
+                        "本机工具沿用 Windows 配置；可在工具安装页安装，在授权中心登录，在此管理已识别的 Codex 供应商。",
+                      )}
+                    </p>
+                  )}
+                  <ModelServices
+                    data={data}
+                    current={current}
+                    tool={modelTool}
+                    busy={busy}
+                    onTool={setModelTool}
+                    command={command}
+                    run={run}
+                    remove={remove}
+                    onEdit={(entry) => {
+                      setService(entry);
+                    }}
+                    onOfficial={(entry) => {
+                      setOfficial(entry);
+                    }}
+                    onAuthenticate={() => {
+                      setCheckOnOpen(false);
+                      setTab("auth");
+                    }}
+                  />
+                </>
               )}
             </div>
           </div>
         </Modal>
       )}
-      {editing && (
+      {editing?.kind === "local" && (
         <Modal title={t("编辑工作环境")} close={() => setEditing(null)}>
-          <div
-            className="environment-tabs"
-            role="tablist"
-            aria-label={t("编辑环境配置")}
-          >
-            {[
-              ["connection", "SSH 与网络"],
-              ["network", "代理连接"],
-              ["tools", "AI 工具"],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                role="tab"
-                aria-selected={editorTab === id}
-                onClick={() => setEditorTab(id)}
-              >
-                {t(label)}
-              </button>
-            ))}
-          </div>
-          <div hidden={editorTab !== "tools"}>
-            <p>
-              {t("操作时先保存此环境的 SSH 与网络配置，随后在对应板卡执行。")}
-            </p>
-            <section>
-              <div className="panel">
-                <h2>{t("工具部署")}</h2>
-                <p>
-                  {t(
-                    "安装到当前环境专属目录，不替换系统 Node.js。先查询版本，再选择安装。",
-                  )}
-                </p>
-                <div className="buttons">
-                  {editorButton("检查设备", "diagnose")}
-                  {editorButton("查询可用版本", "versions")}
-                  {editorButton("安装独立 Node.js", "install_runtime")}
-                  {editorButton("复用已有工具", "reuse_tools")}
-                </div>
-                <ToolInstaller
-                  data={data}
-                  profileId={editing.id}
-                  disabled={editingBusy}
-                  install={(tool, version) =>
-                    void configureEnvironment("install_tool", { tool, version })
-                  }
-                />
-              </div>
-              <div className="panel">
-                <h2>{t("启动与服务")}</h2>
-                <div className="buttons">
-                  {editorButton("打开 Codex", "codex")}
-                  {editorButton("打开 Harness 网页", "harness")}
-                  {editorButton("停止 Harness", "harness_stop")}
-                  {editorButton("打开 VS Code", "vscode")}
-                  {editorButton("打开 SSH 终端", "ssh_console")}
-                </div>
-                <p>
-                  Harness：
-                  {editing.harness_background
-                    ? t("退出工作台后保留板卡后台服务")
-                    : t("退出工作台时停止服务")}
-                  {t("。关闭主窗口仅缩至托盘。")}
-                </p>
-              </div>
-              <div className="panel">
-                <h2>{t("编辑器维护")}</h2>
-                <p>
-                  {t(
-                    "选择已安装的 Code.exe 创建固定副本。独立设置不会覆盖日常 VS Code 配置，导入服务端仍需通过官方 SHA-256 校验。",
-                  )}
-                </p>
-                <div className="buttons">
-                  <button
-                    disabled={editingBusy}
-                    onClick={() => void choose("editor_pin")}
-                  >
-                    <AssetIcon src={vscodeIcon} />
-                    {t("选择并固定 Code.exe")}
-                  </button>
-                  <button
-                    disabled={editingBusy}
-                    onClick={() => void choose("import_server")}
-                  >
-                    <AssetIcon src={vscodeIcon} />
-                    {t("导入 Server 安装包")}
-                  </button>
-                  {editorButton("读取连接诊断", "vscode_diagnostics")}
-                </div>
-              </div>
-            </section>
-          </div>
-          <div hidden={editorTab !== "network"}>
-            {" "}
-            <section className="panel">
-              <h2>{t("代理网络")}</h2>
-              <p>
-                {t("电脑下载：")}
-                {editing.proxy
-                  ? t(`127.0.0.1:${editing.proxy_port}`)
-                  : t("直连")}
-                ；Codex：
-                {(editing.codex_proxy ?? editing.proxy)
-                  ? t("电脑代理")
-                  : t("板卡直连")}
-                ；Harness：
-                {(editing.harness_proxy ?? editing.proxy)
-                  ? t("电脑代理")
-                  : t("板卡直连")}
-                。
-              </p>
-              <p>
-                {t(
-                  "电脑代理通过 SSH 反向转发到板卡，中断后自动尝试重连。修改设置前先断开本地连接。",
-                )}
-              </p>
-              <div className="buttons">
-                {editorButton("连接代理", "proxy_start")}
-                {editorButton("断开本地连接", "disconnect")}
-              </div>
-              {Object.entries(connections)
-                .filter(([id]) => id.startsWith(`${editing.id}:`))
-                .map(([id, c]) => (
-                  <div className="profile" key={id}>
-                    <b>
-                      {c.kind === "proxy" ? t("代理隧道") : t("Harness 网页")}
-                    </b>
-                    <span>
-                      {t(c.state)}
-                      {t(" · 电脑")}
-                      {c.local_port}
-                      {t(" ↔ 板卡")}
-                      {c.remote_port}
-                    </span>
-                  </div>
-                ))}
-            </section>
-          </div>
-
+          <p>
+            {t(
+              "本机工具沿用 Windows 配置；可在工具安装页安装，在授权中心登录，在此管理已识别的 Codex 供应商。",
+            )}
+          </p>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -852,7 +908,42 @@ export function App() {
                 setEditing(null);
             }}
           >
-            <div className="form" hidden={editorTab !== "connection"}>
+            <div className="form">
+              {(["name", "project"] as const).map((field) => (
+                <label key={field}>
+                  {t(field === "name" ? "名称" : "工程绝对路径")}
+                  <input
+                    required
+                    value={editing[field]}
+                    onChange={(e) =>
+                      setEditing({ ...editing, [field]: e.target.value })
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="buttons">
+              <button type="submit" disabled={editingBusy}>
+                {t("保存")}
+              </button>
+            </div>
+          </form>
+          <div className="buttons">
+            {editorButton("检查设备", "diagnose")}
+            {editorButton("打开本机终端", "ssh_console")}
+          </div>
+        </Modal>
+      )}
+      {editing && editing.kind !== "local" && (
+        <Modal title={t("编辑工作环境")} close={() => setEditing(null)}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (await command("save_profile", { profile: editing }))
+                setEditing(null);
+            }}
+          >
+            <div className="form">
               {(["name", "host", "user", "project"] as const).map(
                 (field, i) => (
                   <label key={field}>
@@ -867,24 +958,19 @@ export function App() {
                   </label>
                 ),
               )}
-              {(["port", "proxy_port"] as const).map((field, i) => (
-                <label key={field}>
-                  {t(["SSH 端口", "电脑代理端口"][i])}
-                  <input
-                    required
-                    type="number"
-                    min="1"
-                    max="65535"
-                    value={editing[field]}
-                    onChange={(e) =>
-                      setEditing({
-                        ...editing,
-                        [field]: Number(e.target.value),
-                      })
-                    }
-                  />
-                </label>
-              ))}
+              <label>
+                {t("SSH 端口")}
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  max="65535"
+                  value={editing.port}
+                  onChange={(e) =>
+                    setEditing({ ...editing, port: Number(e.target.value) })
+                  }
+                />
+              </label>
               <label className="wide">
                 {t("SSH 私钥（空值使用系统身份）")}
                 <input
@@ -911,43 +997,6 @@ export function App() {
                   {t("选择私钥")}
                 </button>
               </label>
-              <label>
-                {t("电脑下载线路")}
-                <select
-                  value={String(editing.proxy)}
-                  onChange={(e) =>
-                    setEditing({ ...editing, proxy: e.target.value === "true" })
-                  }
-                >
-                  <option value="false">{t("直连")}</option>
-                  <option value="true">{t("电脑代理")}</option>
-                </select>
-              </label>
-              {(["codex_proxy", "harness_proxy"] as const).map((field, i) => (
-                <label key={field}>
-                  {t(["Codex 线路", "Harness 线路"][i])}
-                  <select
-                    value={
-                      editing[field] == null
-                        ? "inherit"
-                        : String(editing[field])
-                    }
-                    onChange={(e) =>
-                      setEditing({
-                        ...editing,
-                        [field]:
-                          e.target.value === "inherit"
-                            ? null
-                            : e.target.value === "true",
-                      })
-                    }
-                  >
-                    <option value="inherit">{t("跟随电脑下载线路")}</option>
-                    <option value="false">{t("板卡直连")}</option>
-                    <option value="true">{t("电脑代理")}</option>
-                  </select>
-                </label>
-              ))}
               <label>
                 {t("退出策略")}
                 <select
@@ -1011,96 +1060,15 @@ export function App() {
         </ProviderPage>
       )}
       {official && (
-        <ProviderPage
-          tool="codex"
-          official
-          icon={official.icon}
-          onIcon={(icon) => setOfficial({ ...official, icon })}
-          onSelect={selectProvider}
+        <OfficialProviderEditor
+          profileId={current.id}
+          initial={official}
           close={() => setOfficial(null)}
-        >
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (
-                await command("save_official", {
-                  profileId: current.id,
-                  name: official.name || "",
-                  note: official.note || "",
-                  path: authPath || null,
-                  icon: official.icon || "",
-                })
-              )
-                setOfficial(null);
-            }}
-          >
-            <div className="form">
-              <label>
-                {t("账号名称")}
-                <input
-                  required
-                  value={official.name || ""}
-                  onChange={(e) =>
-                    setOfficial({ ...official, name: e.target.value })
-                  }
-                />
-              </label>
-              <label>
-                {t("备注")}
-                <input
-                  value={official.note || ""}
-                  onChange={(e) =>
-                    setOfficial({ ...official, note: e.target.value })
-                  }
-                />
-              </label>
-            </div>
-            <section className="config-previews">
-              <label>
-                config.toml (TOML)
-                <textarea
-                  readOnly
-                  aria-label="config.toml (TOML)"
-                  value={
-                    'forced_login_method = "chatgpt"\ncli_auth_credentials_store = "file"\n'
-                  }
-                  rows={3}
-                />
-              </label>
-              <b>auth.json (JSON)</b>
-              <p className="provider-help">
-                {t(
-                  "导入官方 OAuth 凭据，或在“设置 → 认证”中完成设备码登录。凭据在本机加密保存，同步时写入远程设备。",
-                )}
-              </p>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const path = await open({
-                      multiple: false,
-                      filters: [{ name: "JSON", extensions: ["json"] }],
-                    });
-                    if (typeof path === "string") setAuthPath(path);
-                  } catch (e) {
-                    setMessage(String(e));
-                  }
-                }}
-              >
-                {t("选择 auth.json")}
-              </button>
-              <p>{authPath || t("未选择文件，保留已有凭据")}</p>
-            </section>
-            <div className="actions">
-              <button type="button" onClick={() => setOfficial(null)}>
-                {t("取消")}
-              </button>
-              <button disabled={pending} className="primary">
-                {t("保存账号")}
-              </button>
-            </div>
-          </form>
-        </ProviderPage>
+          saved={() => {
+            setOfficial(null);
+            void load();
+          }}
+        />
       )}
       {feedback && (
         <Modal
@@ -1114,6 +1082,12 @@ export function App() {
                 ? `${feedbackTask.state} · ${feedbackTask.message}`
                 : "任务已提交，正在等待板卡响应…")}
           </p>
+          {feedbackTask && isRunning(feedbackTask) && (
+            <div className="task-live-progress" role="status">
+              <progress aria-label={t("任务进行中")} />
+              <span>{t("正在执行，请稍候；下载和安装可能需要数分钟。")}</span>
+            </div>
+          )}
           {feedback.id && taskProgress[feedback.id]?.length > 0 && (
             <ol className="task-progress-log">
               {taskProgress[feedback.id].map((line, index) => (
@@ -1139,65 +1113,6 @@ export function App() {
           </div>
         </Modal>
       )}
-    </div>
-  );
-}
-function ToolInstaller({
-  data,
-  profileId,
-  disabled,
-  install,
-}: {
-  data: Snapshot;
-  profileId: string;
-  disabled: boolean;
-  install: (tool: string, version: string) => void;
-}) {
-  const [selected, setSelected] = useState<Record<string, string>>({});
-  const task = data.tasks
-    .filter(
-      (t) =>
-        t.profile_id === profileId &&
-        t.label === "查询工具版本" &&
-        t.state === "已完成",
-    )
-    .at(-1);
-  const versions = task?.result as
-    Record<string, { versions: string[] }> | undefined;
-  return (
-    <div className="form">
-      {tools.map(({ id: tool, name, icon }) => (
-        <label key={tool}>
-          <span className="tool-label">
-            <AssetIcon src={icon} />
-            {name}
-            {t(" 版本")}
-          </span>
-          <select
-            disabled={disabled}
-            value={selected[`${profileId}:${tool}`] || ""}
-            onChange={(e) =>
-              setSelected({
-                ...selected,
-                [`${profileId}:${tool}`]: e.target.value,
-              })
-            }
-          >
-            <option value="">{t("请先查询并选择版本")}</option>
-            {versions?.[tool]?.versions.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <button
-            disabled={disabled || !selected[`${profileId}:${tool}`]}
-            onClick={() => install(tool, selected[`${profileId}:${tool}`])}
-          >
-            {t("安装选定版本")}
-          </button>
-        </label>
-      ))}
     </div>
   );
 }

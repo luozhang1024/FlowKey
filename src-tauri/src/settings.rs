@@ -17,7 +17,10 @@ impl Default for Preferences {
         Self {
             theme: "system".into(),
             motion: true,
-            home_tools: store::TOOLS.iter().map(|s| s.to_string()).collect(),
+            home_tools: ["codex", "claude", "harness", "gemini", "opencode"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             language: "zh".into(),
             autostart: false,
             close_to_tray: true,
@@ -136,11 +139,7 @@ pub fn autostart_status() -> Result<bool, String> {
 const RELEASES_URL: &str = "https://github.com/luozhang1024/Edge-Switch-Enterprise/releases";
 #[tauri::command]
 pub fn open_project_page() -> Result<(), String> {
-    std::process::Command::new("explorer.exe")
-        .arg("https://github.com/luozhang1024/Edge-Switch-Enterprise")
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    crate::browser::open("https://github.com/luozhang1024/Edge-Switch-Enterprise")
 }
 #[tauri::command]
 pub async fn check_update() -> Result<Value, String> {
@@ -155,11 +154,7 @@ pub async fn check_update() -> Result<Value, String> {
 pub fn open_release_page() -> Result<(), String> {
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer.exe")
-            .arg(RELEASES_URL)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        crate::browser::open(RELEASES_URL)
     }
     #[cfg(not(windows))]
     {

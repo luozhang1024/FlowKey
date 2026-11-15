@@ -1,13 +1,27 @@
+mod accounts;
+mod browser;
 mod editor;
+mod extra_tools;
+mod local;
+mod native_provider;
+mod native_sessions;
+mod network;
+mod official_provider;
 mod ordering;
+mod prompts;
 mod providers;
 mod resources;
+mod routing;
 mod secrets;
+mod sessions;
 mod settings;
+mod skills;
 pub mod startup;
 mod store;
 mod tasks;
+mod tool_management;
 mod transport;
+mod usage_pricing;
 
 use fs2::FileExt;
 use serde_json::{json, Value};
@@ -22,6 +36,7 @@ use tokio::sync::{watch, Mutex as AsyncMutex, Semaphore};
 
 type RpcSlot = Arc<AsyncMutex<Option<transport::Rpc>>>;
 pub struct Core {
+    pub(crate) routing: routing::Runtime,
     pub(crate) mutation: AsyncMutex<()>,
     pub(crate) store: Mutex<Store>,
     pub(crate) connections: AsyncMutex<HashMap<String, RpcSlot>>,
@@ -43,6 +58,9 @@ impl Core {
         mut payload: Value,
         seconds: u64,
     ) -> Result<Value, String> {
+        if p.is_local() {
+            return Err("本机环境暂不支持此受管操作，请使用本机终端配置工具".into());
+        }
         payload["action"] = json!(action);
         payload["scope"] = json!(scope);
         let slot = {
@@ -71,7 +89,14 @@ impl Core {
         result
     }
     async fn route(&self, p: &Profile, tool: &str) -> Result<String, String> {
-        if !p.uses_proxy(tool) {
+        if p.is_local() {
+            return Ok(if p.uses_proxy(tool) || network::configured().is_some() {
+                network::url_at(network::port(p.proxy_port))
+            } else {
+                String::new()
+            });
+        }
+        if !p.uses_proxy(tool) && network::configured().is_none() {
             return Ok(String::new());
         }
         let key = format!("{}:proxy", p.id);
@@ -95,8 +120,15 @@ impl Core {
                 .and_then(|s| s["port"].as_u64())
                 .filter(|n| *n <= 65535)
                 .unwrap_or(0) as u16;
-            let resource =
-                resources::Managed::start(p.clone(), p.proxy_port, port, true, true, None).await?;
+            let resource = resources::Managed::start(
+                p.clone(),
+                network::port(p.proxy_port),
+                port,
+                true,
+                true,
+                None,
+            )
+            .await?;
             let port = resource.status.lock().unwrap().remote_port;
             store::atomic_write(
                 &cache,
@@ -110,7 +142,7 @@ impl Core {
         if status.state != "已连接" {
             return Err("代理尚未恢复，请稍后重试".into());
         }
-        Ok(format!("http://127.0.0.1:{}", status.remote_port))
+        Ok(network::url_at(status.remote_port))
     }
 }
 
@@ -119,6 +151,57 @@ fn snapshot(state: tauri::State<'_, State>) -> Value {
     let mut value = state.0.store.lock().unwrap().snapshot();
     value["tasks"] = json!(*state.0.history.lock().unwrap());
     value
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // Preserve the existing renderer IPC while adding the calendar offset.
+async fn query_usage(
+    state: tauri::State<'_, State>,
+    profile_id: String,
+    start: f64,
+    end: f64,
+    tool: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
+    page: u32,
+    timezone_offset: Option<i32>,
+) -> Result<Value, String> {
+    if !start.is_finite()
+        || !end.is_finite()
+        || start < 0.0
+        || end <= start
+        || (start != 0.0 && end - start > 366.0 * 86400.0)
+    {
+        return Err("统计时间范围无效".into());
+    }
+    let (profile, scope, rates) = {
+        let store = state.0.store.lock().unwrap();
+        (
+            store.profile(&profile_id)?,
+            store.scope(&profile_id),
+            usage_pricing::effective(&store.directory, &profile_id)?,
+        )
+    };
+    if profile.is_local() {
+        let params = json!({"start":start,"end":end,"tool":tool,"provider":provider,"model":model,"page":page,"rates":rates,"timezone_offset":timezone_offset.unwrap_or(0)});
+        return tokio::task::spawn_blocking(move || {
+            let files = sessions::scan(sessions::local_roots(), None)?;
+            Ok(native_sessions::aggregate(&files, &params))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    state
+        .0
+        .call(
+            &profile,
+            &scope,
+            "usage",
+            json!({"start": start, "end": end,
+        "tool": tool, "provider": provider, "model": model, "page": page,"rates":rates,"timezone_offset":timezone_offset.unwrap_or(0)}),
+            60,
+        )
+        .await
 }
 
 #[tauri::command]
@@ -173,6 +256,9 @@ async fn select_profile(state: tauri::State<'_, State>, id: String) -> Result<()
 #[tauri::command]
 async fn delete_profile(state: tauri::State<'_, State>, id: String) -> Result<Value, String> {
     let _mutation = state.0.mutation.lock().await;
+    if state.0.routing.servers.lock().await.contains_key(&id) {
+        return Err("请先停止此环境的模型路由服务".into());
+    }
     if state.0.active.lock().unwrap().contains_key(&id) {
         return Err("此环境任务进行中".into());
     }
@@ -191,7 +277,9 @@ async fn delete_profile(state: tauri::State<'_, State>, id: String) -> Result<Va
     tokio::task::spawn_blocking(move || {
         let mut live = core.store.lock().unwrap();
         let mut s = live.clone();
-        s.profile(&id)?;
+        if s.profile(&id)?.is_local() {
+            return Err("本机 Windows 是内置环境，不能删除".into());
+        }
         if s.data["profiles"].as_array().unwrap().len() <= 1 {
             return Err("至少保留一个工作环境".into());
         }
@@ -212,6 +300,11 @@ async fn delete_profile(state: tauri::State<'_, State>, id: String) -> Result<Va
             .retain(|p| p["id"] != id);
         for field in ["services", "official", "applied"] {
             s.data[field].as_object_mut().unwrap().remove(&id);
+        }
+        for field in ["routing", "routing_connected", "routing_tokens"] {
+            if let Some(entries) = s.data[field].as_object_mut() {
+                entries.remove(&id);
+            }
         }
         if s.data["selected_profile"] == id {
             s.data["selected_profile"] = s.data["profiles"][0]["id"].clone();
@@ -377,12 +470,15 @@ async fn activate_service(
         if !store::TOOLS.contains(&tool) {
             return Err("工具无效".into());
         }
+        if let Some(connected) = s.data["routing_connected"][&profile_id].as_object_mut() {
+            connected.remove(tool);
+        }
         if service_id == "official" {
-            if ["claude", "gemini", "opencode"].contains(&tool) {
+            if ["claude", "gemini", "opencode", "kimi", "qwen", "copilot"].contains(&tool) {
                 p.tool_services.insert(tool.into(), "official".into());
             } else if tool == "codex" {
                 if !s.official_ready(&p) {
-                    return Err("请先在设置 → 认证中登录官方账号或导入凭据".into());
+                    return Err("请先在设置 → 授权中心中登录官方账号或导入凭据".into());
                 }
                 p.codex_auth = "chatgpt".into();
             } else {
@@ -581,6 +677,7 @@ async fn shutdown(app: tauri::AppHandle, core: Arc<Core>) -> Result<(), String> 
         resource.stop().await;
     }
     core.connections.lock().await.clear();
+    core.routing.servers.lock().await.clear();
     app.exit(0);
     Ok(())
 }
@@ -601,6 +698,7 @@ pub fn run() {
                 .unwrap_or(app.path().app_local_data_dir()?)
                 .join("EdgeSwitchEnterprise");
             fs::create_dir_all(&directory)?;
+            network::load(&directory)?;
             let lock = fs::OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -610,6 +708,7 @@ pub fn run() {
             lock.try_lock_exclusive()
                 .map_err(|_| "旧版或另一个工作台正在运行，请先从托盘退出")?;
             let core = Arc::new(Core {
+                routing: Default::default(),
                 mutation: Default::default(),
                 store: Mutex::new(Store::load(directory).map_err(std::io::Error::other)?),
                 connections: Default::default(),
@@ -692,6 +791,24 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            routing::routing_status,
+            routing::save_routing,
+            routing::routing_service,
+            routing::routing_connect,
+            routing::routing_disconnect,
+            prompts::copy_prompt_to_tools,
+            sessions::query_sessions,
+            prompts::prompt_library,
+            skills::skills_request,
+            usage_pricing::usage_pricing,
+            tool_management::tool_inventory,
+            tool_management::set_tool_visibility,
+            native_sessions::native_tool_config,
+            native_provider::native_provider_action,
+            network::network_settings,
+            accounts::local_harness_account,
+            accounts::account_login_link,
+            accounts::logout_account,
             settings::save_preferences,
             settings::autostart_status,
             settings::check_update,
@@ -699,6 +816,7 @@ pub fn run() {
             settings::open_project_page,
             ordering::reorder_items,
             snapshot,
+            query_usage,
             connection_status,
             save_profile,
             select_profile,
@@ -708,8 +826,10 @@ pub fn run() {
             delete_service,
             providers::get_service_key,
             providers::duplicate_service,
+            providers::hide_default_service,
             providers::fetch_models,
             save_official,
+            official_provider::official_provider,
             delete_official,
             tasks::start_task,
             tasks::cancel_task,
@@ -735,6 +855,7 @@ mod tests {
             .open(dir.join("lock"))
             .unwrap();
         Core {
+            routing: Default::default(),
             mutation: Default::default(),
             store: Mutex::new(Store::load(dir).unwrap()),
             connections: Default::default(),

@@ -2,6 +2,10 @@
 
 Edge Switch 的私有企业版开发仓库，基于 Tauri 2、Rust、React 和 TypeScript。当前继承社区版的 SSH 设备连接、远程 AI CLI 安装与启动、代理网络配置以及模型 API 供应商管理能力；团队权限、批量部署等企业功能尚未实现。
 
+## 当前开发基线
+
+已同步至社区版 `2.0.0-alpha.11`（`9039b18`）：本机 Windows 工具、浏览器/设备码授权、会话中心、用量热力图和成本估算、提示词组、Skills、Kimi/Grok/Qwen/Copilot 编程工具、全局网络、模型路由故障转移和实时安装进度。具体移植来源见 [同步记录](docs/community-porting.md)。
+
 ## 商业许可
 
 Copyright © 2026 luozhang（GitHub：luozhang1024）。项目原创企业代码按 [商业软件许可协议](LICENSE) 授权，未经明确书面授权不授予生产使用或分发权。设备数、用户数、期限、价格、支持与升级范围以书面订单或合同为准。
@@ -18,7 +22,7 @@ npm run tauri dev
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 ```
 
-Windows 桌面打包：`npm run desktop:build`。产物在 `dist/tauri/`，不提交入库。安装包名称为 `Edge Switch Enterprise_<版本>_x64-setup.exe`，便携包为 `EdgeSwitchEnterprise-<版本>-Windows-x64.zip`，便携入口为 `Launch-EdgeSwitchEnterprise.cmd`。
+Windows 桌面打包：`npm run desktop:build`。产物按版本存放于 `dist/tauri/v<版本>/`，不提交入库。安装包名称为 `Edge Switch Enterprise_<版本>_x64-setup.exe`，便携包为 `EdgeSwitchEnterprise-<版本>-Windows-x64.zip`，便携入口为 `Launch-EdgeSwitchEnterprise.cmd`。
 
 ## 与社区版隔离
 

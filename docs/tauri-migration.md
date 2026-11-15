@@ -26,12 +26,12 @@ npm.cmd run test:desktop
 `test:desktop` 实际启动优化构建的 EXE，通过仅在测试子进程中开启的本地 WebView2 调试端口执行检查。使用 `build/migration/desktop-时间戳/` 内的隔离数据，输出页面截图和 `result.json`，不读写用户现有配置，不调用付费模型，不修改板卡。正常退出后关闭测试进程。也可指定调试版路径：
 
 ```powershell
-node scripts/smoke-desktop.mjs src-tauri/target/debug/edge-switch.exe
+node scripts/smoke-desktop.mjs src-tauri/target/debug/edge-switch-enterprise.exe
 ```
 
 ## 配置迁移和回退
 
-本机继续使用 `%LOCALAPPDATA%\EdgeSSHAI`，保持 client ID、环境 ID、scope、DPAPI Base64 密文和独立 VS Code 数据目录。首次读取旧配置时先保留 `profiles.pre-tauri.json`；之后写入 `schema_version: 2`。首次创建的配置立即持久化，避免未编辑就退出导致 scope 改变。损坏 JSON、环境列表和服务列表不会被静默重置。
+本机继续使用 `%LOCALAPPDATA%\EdgeSwitchEnterprise`，保持 client ID、环境 ID、scope、DPAPI Base64 密文和独立 VS Code 数据目录。首次读取旧配置时先保留 `profiles.pre-tauri.json`；之后写入 `schema_version: 2`。首次创建的配置立即持久化，避免未编辑就退出导致 scope 改变。损坏 JSON、环境列表和服务列表不会被静默重置。
 
 升级前从托盘退出旧版，避免两个控制器同时操作同一配置。新版仍使用 `workbench.lock`，并有 Tauri 单实例保护。关闭窗口仅隐藏到托盘；点击退出才停止本地 SSH 连接。请勿把数据目录、备份、私钥或凭据复制进源码仓库。
 

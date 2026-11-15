@@ -1,10 +1,12 @@
 import { t } from "./i18n";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { ActionIcon } from "./ActionIcon";
 import { ScrollList } from "./ScrollList";
 import { ordered, moveItem } from "./listOrder";
 import { defaultProtocol } from "./providerConfig";
-import officialIcon from "../image/providers/openai-official.svg";
+import { NativeProviderRow } from "./NativeProviderRow";
+import officialIcon from "../image/providers/openai.svg";
 import addIcon from "../image/加.png";
 import { Official, Profile, Service, Snapshot, ToolId } from "./types";
 import {
@@ -46,34 +48,80 @@ export function ModelServices({
 }: Props) {
   const [dragged, setDragged] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
+  const [nativeRevision, setNativeRevision] = useState(0);
+  const [native, setNative] = useState<{
+    detected: boolean;
+    provider: string;
+    name: string;
+    model: string;
+    endpoint: string | null;
+  } | null>(null);
+  useEffect(() => {
+    let live = true;
+    setNative(null);
+    if (current.kind !== "local") return;
+    const refresh = () =>
+      void invoke<typeof native>("native_tool_config", {
+        profileId: current.id,
+      })
+        .then((value) => {
+          if (live) setNative(value);
+        })
+        .catch(() => {});
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [current.id, current.kind, tool, nativeRevision]);
   const selected = tools.find((t) => t.id === tool)!;
+  const visibleTools = tools.filter(
+    (item) => current.tool_visibility?.[item.id] !== false,
+  );
+  useEffect(() => {
+    if (current.tool_visibility?.[tool] === false && visibleTools[0])
+      onTool(visibleTools[0].id);
+  }, [current.id, current.tool_visibility, tool]);
   const activeId =
     tool === "codex" ? current.active_api : current.tool_services?.[tool];
   const official =
     tool === "codex"
       ? current.codex_auth === "chatgpt"
-      : tool !== "harness" && (!activeId || activeId === "official");
+      : tool === "harness"
+        ? activeId === "official"
+        : activeId === "official";
   const officialReady = !!(
     data.official[current.id]?.has_credentials ||
     data.official[current.id]?.remote_authenticated
   );
   const services = (data.services[current.id] || []).filter(
-    (s) => s.scope === "universal" || (s.tool || "codex") === tool,
+    (s) =>
+      tool !== "copilot" &&
+      (s.scope === "universal" || (s.tool || "codex") === tool),
   );
-  const officialName = {
-    codex: "OpenAI Official",
-    claude: "Claude Official",
-    gemini: "Gemini Official",
-    opencode: "OpenCode Zen",
-    harness: "DeepSeek API",
-  }[tool];
+  const officialName =
+    data.official_options?.[current.id]?.[tool]?.name ||
+    {
+      codex: "OpenAI Official",
+      claude: "Claude Official",
+      gemini: "Gemini Official",
+      opencode: "OpenCode Zen",
+      harness: "DeepSeek 账号",
+      kimi: "Kimi Official",
+      grok: "xAI API",
+      qwen: "Qwen Official",
+      copilot: "GitHub Copilot",
+    }[tool];
   const rows = ordered(
     [
-      ...(tool !== "harness"
-        ? [{ id: "official" } as Service]
-        : services.length
-          ? []
-          : [{ id: "default-api" } as Service]),
+      ...(tool === "grok"
+        ? []
+        : tool !== "harness"
+          ? [{ id: "official" } as Service]
+          : services.length || current.hide_harness_default
+            ? []
+            : [{ id: "default-api" } as Service]),
       ...services,
     ],
     data.list_order?.services?.[current.id]?.[tool],
@@ -118,6 +166,13 @@ export function ModelServices({
       tool,
     });
   }
+  if (!visibleTools.length)
+    return (
+      <section className="model-workspace">
+        <h2>{t("模型服务")}</h2>
+        <p>{t("尚未显示 AI 工具，请到工具安装中开启“在模型服务中显示”。")}</p>
+      </section>
+    );
   return (
     <section className="model-workspace">
       <div className="model-toolbar">
@@ -127,7 +182,7 @@ export function ModelServices({
           role="tablist"
           aria-label={t("板卡 AI 工具")}
         >
-          {tools.map((t) => (
+          {visibleTools.map((t) => (
             <button
               key={t.id}
               role="tab"
@@ -145,7 +200,7 @@ export function ModelServices({
           className="add-service"
           aria-label={t("添加服务")}
           title={t("添加新供应商")}
-          disabled={busy}
+          disabled={busy || tool === "copilot"}
           onClick={() =>
             onEdit({
               ...serviceTemplate(tool, "custom"),
@@ -159,6 +214,119 @@ export function ModelServices({
           <span className="sr-only">{t("添加服务")}</span>
         </button>
       </div>
+      {tool === "codex" && native?.detected && (
+        <NativeProviderRow
+          config={native}
+          profileId={current.id}
+          busy={busy}
+          changed={() => {
+            setNativeRevision((v) => v + 1);
+            void command("snapshot");
+          }}
+        />
+      )}
+      {tool === "harness" && (
+        <section
+          className="authorization-context harness-model-account"
+          aria-label={t("DeepSeek 账号通道")}
+        >
+          <img src={selected.icon} alt="" width="24" height="24" />
+          <div>
+            <b>{t("DeepSeek 账号")}</b>
+            <p>
+              {t(
+                official
+                  ? "当前板卡已选择账号通道"
+                  : "可在授权中心识别本机 Harness 账号，并同步到当前板卡使用账号模型。",
+              )}
+            </p>
+          </div>
+          <button disabled={busy} onClick={onAuthenticate}>
+            {t("授权中心")}
+          </button>
+          <button
+            title={official ? t("使用中") : t("启用 DeepSeek 账号")}
+            aria-label={official ? t("使用中") : t("启用 DeepSeek 账号")}
+            disabled={busy || official}
+            onClick={() => void run("harness_account_sync")}
+          >
+            {official ? (
+              <span className="active-badge">{t("使用中")}</span>
+            ) : (
+              <ActionIcon name="activate" />
+            )}
+          </button>
+          <button
+            title={t("打开 Harness")}
+            aria-label={t("打开账号 Harness")}
+            disabled={busy || !official}
+            onClick={() => void run("harness")}
+          >
+            <ActionIcon name="launch" />
+          </button>
+          <div className="service-actions">
+            <button
+              title={t("编辑账号")}
+              aria-label={t("编辑账号")}
+              disabled={busy}
+              onClick={onAuthenticate}
+            >
+              <ActionIcon name="edit" />
+            </button>
+            <button
+              title={t("复制账号信息")}
+              aria-label={t("复制账号信息")}
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(
+                    "DeepSeek Harness · " + current.name,
+                  );
+                  setCopyStatus("已复制账号名称和备注");
+                } catch {
+                  setCopyStatus("复制未完成，请检查系统剪贴板权限");
+                }
+              }}
+            >
+              <ActionIcon name="copy" />
+            </button>
+            <button
+              title={t("测试账号")}
+              aria-label={t("测试账号")}
+              disabled={busy}
+              onClick={() =>
+                void invoke<{ signed_in: boolean; error?: string }>(
+                  "local_harness_account",
+                )
+                  .then((account) =>
+                    setCopyStatus(
+                      account?.signed_in && !account.error
+                        ? "账号连接测试通过"
+                        : account?.error || "尚未登录 DeepSeek Harness 账号",
+                    ),
+                  )
+                  .catch((e) => setCopyStatus(String(e)))
+              }
+            >
+              <ActionIcon name="test" />
+            </button>
+            <button
+              title={t("退出账号")}
+              aria-label={t("退出账号")}
+              disabled={busy}
+              onClick={() =>
+                void remove(
+                  "logout_account",
+                  { profileId: current.id, tool: "harness" },
+                  "退出本机 DeepSeek Harness 账号？其他配置和已经同步到板卡的账号保留。",
+                )
+              }
+            >
+              <ActionIcon name="delete" />
+            </button>
+          </div>
+        </section>
+      )}
       <ScrollList className="service-list" label={t("供应商列表")}>
         {rows.map((s) => {
           if (s.id === "official" && tool === "codex")
@@ -175,7 +343,7 @@ export function ModelServices({
                   />
                 </div>
                 <div className="service-info">
-                  <b>OpenAI Official</b>
+                  <b>{data.official[current.id]?.name || "OpenAI Official"}</b>
                   <span
                     className="service-url"
                     title={t("ChatGPT 官方账号 · 无需 API Key")}
@@ -189,7 +357,7 @@ export function ModelServices({
                       ? t("已保存导入凭据")
                       : data.official[current.id]?.remote_authenticated
                         ? t("已确认板卡账号登录")
-                        : t("请先在设置中认证")}
+                        : t("请先在授权中心完成授权")}
                   </small>
                   {data.official[current.id]?.note && (
                     <small>{data.official[current.id]?.note}</small>
@@ -212,8 +380,8 @@ export function ModelServices({
                   {!officialReady && (
                     <button
                       className="authenticate-link"
-                      title={t("前往设置认证")}
-                      aria-label={t("前往设置认证")}
+                      title={t("前往授权中心")}
+                      aria-label={t("前往授权中心")}
                       onClick={onAuthenticate}
                     >
                       <ActionIcon name="login" />
@@ -310,14 +478,32 @@ export function ModelServices({
                   </small>
                 </div>
                 <div className="service-actions">
+                  {tool === "claude" && (
+                    <button
+                      title={t("编辑官方供应商")}
+                      aria-label={t("编辑官方供应商")}
+                      disabled={busy}
+                      onClick={() =>
+                        onOfficial({ tool: "claude", name: officialName })
+                      }
+                    >
+                      <ActionIcon name="edit" />
+                    </button>
+                  )}
                   <button
-                    title={official ? t("使用中") : t("启用官方账号")}
-                    aria-label={official ? t("使用中") : t("启用官方账号")}
+                    title={
+                      official ? t("已选择，登录状态未确认") : t("启用官方账号")
+                    }
+                    aria-label={
+                      official ? t("已选择，登录状态未确认") : t("启用官方账号")
+                    }
                     disabled={busy || official}
                     onClick={() => void activate("official")}
                   >
                     {official ? (
-                      <span className="active-badge">{t("使用中")}</span>
+                      <span className="active-badge">
+                        {t("已选择，登录状态未确认")}
+                      </span>
                     ) : (
                       <ActionIcon name="activate" />
                     )}
@@ -375,6 +561,48 @@ export function ModelServices({
                     }
                   >
                     <ActionIcon name="edit" />
+                  </button>
+                  <button
+                    title={t("复制")}
+                    aria-label={t("复制")}
+                    disabled={busy}
+                    onClick={() =>
+                      onEdit({
+                        ...serviceTemplate(tool, "deepseek"),
+                        name: "DeepSeek API 副本",
+                      })
+                    }
+                  >
+                    <ActionIcon name="copy" />
+                  </button>
+                  <button
+                    title={t("测试")}
+                    aria-label={t("测试")}
+                    disabled={busy}
+                    onClick={() => {
+                      setCopyStatus("请先配置模型与 API Key，再测试供应商。");
+                      onEdit({
+                        ...serviceTemplate(tool, "deepseek"),
+                        name: "DeepSeek API",
+                        preset: "official",
+                      });
+                    }}
+                  >
+                    <ActionIcon name="test" />
+                  </button>
+                  <button
+                    title={t("删除")}
+                    aria-label={t("删除")}
+                    disabled={busy}
+                    onClick={() =>
+                      void remove(
+                        "hide_default_service",
+                        { profileId: current.id },
+                        "删除此默认 API 入口？仍可通过添加服务重新配置。",
+                      )
+                    }
+                  >
+                    <ActionIcon name="delete" />
                   </button>
                 </div>
               </article>
@@ -512,14 +740,20 @@ export function ModelServices({
         <div className="buttons">
           {tool === "codex" && (
             <button disabled={busy} onClick={onAuthenticate}>
-              {t("账号认证设置")}
+              {t("授权中心")}
             </button>
           )}
           <button
             disabled={
-              busy || (official && tool !== "codex") || (!official && !active)
+              busy ||
+              (official && tool !== "codex" && tool !== "harness") ||
+              (!official && !active)
             }
-            onClick={() => void run("sync_api", { tool })}
+            onClick={() =>
+              official && tool === "harness"
+                ? void run("harness_account_sync")
+                : void run("sync_api", { tool })
+            }
           >
             {t("同步到板卡")}
           </button>

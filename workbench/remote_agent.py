@@ -19,6 +19,10 @@ import urllib.parse
 
 
 PROXIES = ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy')
+if 'kimi_inventory' not in globals():
+    from workbench.extra_tools import kimi_inventory, manage_kimi, configure_extra, official_config, EXTRA_LAUNCHER
+if 'skills_target' not in globals():
+    from workbench.skills import skills_target
 
 
 TOOL_PACKAGES = {
@@ -27,6 +31,9 @@ TOOL_PACKAGES = {
     'claude': ('@anthropic-ai/claude-code', 'claude'),
     'gemini': ('@google/gemini-cli', 'gemini'),
     'opencode': ('opencode-ai', 'opencode'),
+    'grok': ('@vibe-kit/grok-cli', 'grok'),
+    'qwen': ('@qwen-code/qwen-code', 'qwen'),
+    'copilot': ('@github/copilot', 'copilot'),
 }
 
 
@@ -365,6 +372,8 @@ def tool_env(p, root):
 def install_tool(p):
     root = scope(p)
     tool = p['tool']
+    if tool == 'harness' and service_module().status(root).get('running'):
+        raise ValueError('请先停止 Harness 服务再安装或升级')
     package, binary_name = TOOL_PACKAGES[tool]
     version = p['version']
     if not re.fullmatch(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?', version):
@@ -416,7 +425,11 @@ def configure(p):
               '\n[model_providers.edge]\nname = "Edge Workbench"\nbase_url = ' +
               json.dumps(p.get('base_url', '')) + '\nwire_api = "responses"\nenv_key = "OPENAI_API_KEY"\n')
     if official:
-        config = 'forced_login_method = "chatgpt"\ncli_auth_credentials_store = "file"\n'
+        previous_config = root / 'codex-chatgpt-home/config.toml'
+        if p.get('official_config') is not None:
+            config = 'forced_login_method = "chatgpt"\ncli_auth_credentials_store = "file"\n' + p['official_config']
+        else:
+            config = previous_config.read_text() if previous_config.is_file() else 'forced_login_method = "chatgpt"\ncli_auth_credentials_store = "file"\n'
     current = json.loads((root / 'tools/codex/current.json').read_text())
     # Parse with the installed CLI before committing a profile, without making a model request.
     with tempfile.TemporaryDirectory(prefix='config-check-', dir=str(root)) as directory:
@@ -823,6 +836,43 @@ os.execve(binary,[binary]+sys.argv[1:],env)
 '''
 
 
+def harness_account_read(p):
+    """Native credentials stay inside backend RPC; never include them in task results."""
+    path = scope(p) / 'harness-home/.credentials.yaml'
+    text = path.read_text(encoding='utf-8') if path.is_file() else ''
+    return dict(credentials=text, hash=hashlib.sha256(text.encode('utf-8')).hexdigest())
+
+
+def harness_account_write(p):
+    """CAS under the native exclusive-create lock; preserve other records via backend merge."""
+    root = scope(p)
+    if service_module().status(root).get('running'):
+        raise ValueError('Harness 正在运行，请先停止再切换账号通道')
+    path = root / 'harness-home/.credentials.yaml'
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock = path.with_name(path.name + '.lock')
+    try:
+        fd = os.open(str(lock), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise ValueError('板卡 Harness 正在写入凭据，请稍后重试') from None
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(str(os.getpid()) + '\n')
+        old = harness_account_read(p)
+        if old['hash'] != p.get('expected_hash'):
+            raise ValueError('板卡账号凭据已变化，请刷新后重新同步')
+        text = p.get('credentials', '')
+        if not isinstance(text, str) or not text or len(text.encode('utf-8')) > 4 * 1024 * 1024:
+            raise ValueError('Harness 凭据内容无效')
+        private_write(path, text)
+        # Remove only our API override; native Harness selects its account provider.
+        for name in ('harness-api.json', 'harness-provider.patch.yml'):
+            (root / name).unlink(missing_ok=True)
+    finally:
+        lock.unlink()
+    return dict(message='已同步 Harness 原生账号授权并启用账号通道')
+
+
 def harness_prepare(p):
     root = scope(p)
     if not (root / 'tools/harness/current.json').is_file():
@@ -925,6 +975,8 @@ def configure_tool(p):
             raise ValueError('工程目录不存在')
         root = scope(p)
         (root / (tool + '-official-home')).mkdir(mode=0o700, parents=True, exist_ok=True)
+        if tool == 'claude' and p.get('official_config') is not None:
+            private_write(root / 'claude-official-home/settings.json', p['official_config'])
         if not (root / 'tools' / tool / 'current.json').is_file():
             reuse_tools(dict(p, tools=[tool]))
         private_write(root / (tool + '-api.json'), json.dumps(dict(auth_mode='official', project=p['project'], proxy=p.get('proxy', ''))))
@@ -938,7 +990,10 @@ def configure_tool(p):
     if not str(p.get('model', '')).strip():
         raise ValueError('请填写模型 ID')
     parsed = urllib.parse.urlparse(p.get('base_url', ''))
-    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+    local_route = (p.get('service_id') == 'edge-routing' and parsed.scheme == 'http'
+                   and parsed.hostname == '127.0.0.1' and parsed.port
+                   and (parsed.path == '/' + str(tool) or parsed.path.startswith('/' + str(tool) + '/')))
+    if (parsed.scheme != 'https' and not local_route) or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError('API 地址需要不含账号或参数的 HTTPS URL')
     if p.get('reuse'):
         p = tool_credentials(p)
@@ -1042,14 +1097,163 @@ os.execvpe(binary, [binary] + args + sys.argv[1:], env)
 '''
 
 
+def tool_inventory(p):
+    root = scope(p)
+    rows = []
+    for tool, (_, executable) in TOOL_PACKAGES.items():
+        current = root / 'tools' / tool / 'current.json'
+        info = {}
+        if current.is_file():
+            try:
+                info = json.loads(current.read_text())
+            except (OSError, ValueError):
+                pass
+        binary = info.get('binary') or shutil.which(executable)
+        installed = bool(binary and Path(binary).is_file())
+        version = str(info.get('version', ''))
+        if installed and not version:
+            try:
+                version = command([binary, '--version'], timeout=10).splitlines()[0]
+            except Exception:
+                version = '版本未知'
+        rows.append(dict(id=tool, installed=installed, version=version, path=binary or '',
+                         managed=current.is_file(), can_remove=current.is_file(), can_upgrade=True))
+    for tool, executable in [('node', 'node'), ('git', 'git'), ('vscode', 'code')]:
+        own = root / 'runtime/bin/node' if tool == 'node' else None
+        binary = str(own) if own and own.is_file() else shutil.which(executable)
+        version = ''
+        if binary:
+            try:
+                version = command([binary, '--version'], timeout=10).splitlines()[0]
+            except Exception:
+                version = '版本未知'
+        rows.append(dict(id=tool, installed=bool(binary), version=version, path=binary or '',
+                         managed=bool(own and own.is_file()), can_remove=False, can_upgrade=False))
+    rows.append(kimi_inventory(root))
+    return dict(tools=rows, runtime_ready=(root / 'runtime/bin/node').is_file())
+
+
+def uninstall_tool(p):
+    tool = p.get('tool')
+    if tool not in TOOL_PACKAGES:
+        raise ValueError('仅允许卸载当前环境的受管 AI 工具；运行环境保留')
+    root = scope(p).resolve()
+    directory = root / 'tools' / tool
+    if directory.is_symlink() or directory.resolve().parent != root / 'tools':
+        raise ValueError('工具目录不属于当前环境')
+    if not (directory / 'current.json').is_file():
+        raise ValueError('该工具不是当前环境的受管安装，不能卸载系统工具')
+    if tool == 'harness' and harness_status(p).get('running'):
+        raise ValueError('请先停止 Harness 服务再卸载')
+    references = []
+    for record in root.parent.glob('*/tools/*/current.json'):
+        if record == directory / 'current.json':
+            continue
+        try:
+            binary = Path(json.loads(record.read_text())['binary']).resolve()
+            if os.path.commonpath([str(directory.resolve()), str(binary)]) == str(directory.resolve()):
+                references.append(record)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if references:
+        (directory / 'current.json').unlink()
+        return dict(message='已卸载当前环境入口；版本仍被其他环境引用，保留共享文件及配置会话', tool=tool)
+    shutil.rmtree(directory)
+    return dict(message='已卸载当前环境工具，配置和会话记录保留', tool=tool)
+
+
+def prompt_file(p):
+    root = scope(p)
+    official = bool(p.get('official'))
+    paths = {
+        'codex': ('codex-chatgpt-home' if official else 'codex-home') + '/AGENTS.md',
+        'claude': ('claude-official-home' if official else 'claude-home') + '/CLAUDE.md',
+        'gemini': ('gemini-official-home' if official else 'gemini-home') + '/.gemini/GEMINI.md',
+        'harness': 'harness-home/AGENTS.md',
+        'opencode': ('opencode-official-home' if official else 'opencode-home') + '/config/opencode/AGENTS.md',
+        'kimi': 'extra-kimi/AGENTS.md',
+        'grok': 'extra-grok/.grok/edge-switch-prompt.md',
+        'qwen': 'extra-qwen/.qwen/QWEN.md',
+        'copilot': 'extra-copilot/.copilot/copilot-instructions.md',
+    }
+    if p.get('tool') not in paths:
+        raise ValueError('工具无效')
+    path = root / paths[p['tool']]
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        raise ValueError('提示词文件不属于当前环境')
+
+    def read():
+        try:
+            with path.open('rb') as stream:
+                raw = stream.read(1024 * 1024 + 1)
+        except FileNotFoundError:
+            return None
+        if len(raw) > 1024 * 1024:
+            raise ValueError('提示词文件超过 1 MiB，无法管理')
+        return raw.decode('utf-8')
+
+    def revision(content):
+        return 'missing' if content is None else hashlib.sha256(content.encode('utf-8')).hexdigest()
+
+    content = read()
+    if p.get('expected') is not None:
+        if revision(content) != p['expected']:
+            raise ValueError('目标文件已被外部修改，请刷新后重试')
+        replacement = p.get('content')
+        if not isinstance(replacement, str) or len(replacement.encode('utf-8')) > 1024 * 1024:
+            raise ValueError('提示词正文无效或超过 1 MiB')
+        if content is not None:
+            private_write(path.with_name(path.name + '.edge-switch-' + os.urandom(16).hex() + '.bak'), content)
+        if revision(read()) != p['expected']:
+            raise ValueError('目标文件已被外部修改，请刷新后重试')
+        private_write(path, replacement)
+        content = replacement
+    return dict(path=str(path), content=content, revision=revision(content))
+
+
 def main():
     p = json.load(sys.stdin)
     action = p['action']
     actions = dict(diagnose=diagnose, vscode_server=vscode_server, prepare_ide=prepare_ide, reuse_tools=reuse_tools, api_test=api_test, install_runtime=install_runtime,
                    install_tool=install_tool, configure_tool=configure_tool, configure=configure, configure_ide=configure_ide, codex_auth_status=codex_auth_status, import_official_auth=import_official_auth, official_test=official_test,
+                   harness_account_read=harness_account_read, harness_account_write=harness_account_write,
                    harness_prepare=harness_prepare, harness_start=harness_start,
                    harness_status=harness_status, harness_stop=harness_stop)
-    if action == 'prepare':
+    if action == 'tool_inventory':
+        result = tool_inventory(p)
+    elif action == 'manage_kimi':
+        result = manage_kimi(p, scope(p), command, clean_env, private_write)
+    elif action == 'configure_extra':
+        result = configure_extra(p, scope(p), private_write)
+    elif action == 'official_config':
+        result = official_config(p, scope(p), private_write)
+    elif action == 'prepare_extra_tool':
+        private_write(scope(p) / 'run-extra.py', EXTRA_LAUNCHER)
+        result = {'message': '工具启动入口已准备'}
+    elif action == 'uninstall_tool':
+        if p.get('tool') == 'kimi':
+            result = manage_kimi(dict(p, operation='uninstall'), scope(p), command, clean_env, private_write)
+        else:
+            result = uninstall_tool(p)
+    elif action == 'logout_codex':
+        path = scope(p) / 'codex-chatgpt-home/auth.json'
+        if path.exists():
+            auth = json.loads(path.read_text())
+            for key in ('tokens', 'auth_mode', 'last_refresh'):
+                auth.pop(key, None)
+            private_write(path, json.dumps(auth))
+        result = {'message': '已退出当前环境的 Codex 账号'}
+    elif action == 'skills_target':
+        result = skills_target(p, scope(p))
+    elif action == 'prompt_file':
+        result = prompt_file(p)
+    elif action == 'session_files':
+        result = session_files(scope(p), p)
+    elif action == 'usage':
+        result = usage_query(scope(p), p)
+    elif action == 'prepare':
         root = scope(p)
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         result = dict(path=str(root))

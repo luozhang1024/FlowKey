@@ -1,0 +1,690 @@
+{
+  "source_repository": "https://github.com/luozhang1024/Edge-switch",
+  "previous_baseline": "76af1d5ea8268fec93b2e55a962cce2d84db6ddf",
+  "new_baseline": "9039b18b31a83ccb0acba028f8d7efc70272a8ac",
+  "date": "2026-11-15",
+  "commits": [
+    {
+      "record": "ES-20261115-01",
+      "source_commit": "7dc99afa790d7066500e4a98cd88fcf83f70f1bb",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "引入支持商业再许可的贡献者协议与签署检查",
+      "parent_commits": [
+        "76af1d5ea8268fec93b2e55a962cce2d84db6ddf"
+      ],
+      "files": [
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/scripts/cla.cjs",
+        ".github/scripts/cla.test.cjs",
+        ".github/workflows/cla.yml",
+        "CLA.md",
+        "CONTRIBUTING.md",
+        "README.en.md",
+        "README.md"
+      ],
+      "status": "excluded-community-governance",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-02",
+      "source_commit": "84063bafc7a9aec18183a2b55d154e2f5b802e73",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "取消社区贡献强制CLA并明确按需商业授权",
+      "parent_commits": [
+        "7dc99afa790d7066500e4a98cd88fcf83f70f1bb"
+      ],
+      "files": [
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/scripts/cla.cjs",
+        ".github/scripts/cla.test.cjs",
+        ".github/workflows/cla.yml",
+        "AGENTS.md",
+        "CLA.md",
+        "CONTRIBUTING.md",
+        "README.en.md",
+        "README.md"
+      ],
+      "status": "excluded-community-governance",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-03",
+      "source_commit": "33aeb1bafc37d3797d81c62e0341092225498c93",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "重构授权中心并统一工具与供应商品牌图标",
+      "parent_commits": [
+        "84063bafc7a9aec18183a2b55d154e2f5b802e73"
+      ],
+      "files": [
+        "image/providers/README.md",
+        "scripts/verify-ui.mjs",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/ModelServices.tsx",
+        "src/ProviderPage.tsx",
+        "src/SettingsPage.tsx",
+        "src/catalog.ts",
+        "src/locales/en.json",
+        "src/studio.css"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-04",
+      "source_commit": "538b8bffd01e53a39152e32a784ebada8dafed36",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "更新桌面冒烟测试以匹配授权中心入口",
+      "parent_commits": [
+        "33aeb1bafc37d3797d81c62e0341092225498c93"
+      ],
+      "files": [
+        "scripts/smoke-desktop.mjs"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-05",
+      "source_commit": "96faff2a09b73b937e9b5c2bb6ad943d0c19ecbd",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "补齐ChatGPT浏览器登录与Harness原生账号识别和同步",
+      "parent_commits": [
+        "538b8bffd01e53a39152e32a784ebada8dafed36"
+      ],
+      "files": [
+        "docs/model-services.md",
+        "scripts/verify-ui.mjs",
+        "src-tauri/Cargo.lock",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/accounts.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/tasks.rs",
+        "src/App.test.tsx",
+        "src/HarnessAccount.tsx",
+        "src/ModelServices.tsx",
+        "src/SettingsPage.tsx",
+        "src/locales/en.json",
+        "src/studio.css",
+        "tests/test_harness_account.py",
+        "workbench/remote_agent.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-06",
+      "source_commit": "2565437dd2490d30195005b3c1e9d6641c1bd981",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "修正首页工具图标并新增侧边栏授权中心与远程模型用量统计",
+      "parent_commits": [
+        "96faff2a09b73b937e9b5c2bb6ad943d0c19ecbd"
+      ],
+      "files": [
+        "README.md",
+        "scripts/verify-ui.mjs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/transport.rs",
+        "src/ActionIcon.tsx",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/RecordPlayer.tsx",
+        "src/SettingsPage.tsx",
+        "src/UsagePage.test.tsx",
+        "src/UsagePage.tsx",
+        "src/locales/en.json",
+        "src/studio.css",
+        "tests/test_usage.py",
+        "workbench/remote_agent.py",
+        "workbench/usage.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-07",
+      "source_commit": "560479577f37f34ca606180fb78b3a7f373210dd",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "更新桌面打包冒烟测试以适配侧边栏授权入口",
+      "parent_commits": [
+        "2565437dd2490d30195005b3c1e9d6641c1bd981"
+      ],
+      "files": [
+        "scripts/smoke-desktop.mjs"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-08",
+      "source_commit": "e24fa42207460b89e36cf3f56ab2ff1d4098cbb6",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "默认内置本机 Windows 工作环境并支持本地工具启动",
+      "parent_commits": [
+        "560479577f37f34ca606180fb78b3a7f373210dd"
+      ],
+      "files": [
+        "README.md",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/local.rs",
+        "src-tauri/src/store.rs",
+        "src-tauri/src/tasks.rs",
+        "src-tauri/src/transport.rs",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/RecordPlayer.tsx",
+        "src/locales/en.json",
+        "src/types.ts"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-09",
+      "source_commit": "82732ee3b696f7786bd01458868d6f7cd5ddafaa",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "支持首页启动排序、完善账号切换并新增会话中心",
+      "parent_commits": [
+        "e24fa42207460b89e36cf3f56ab2ff1d4098cbb6"
+      ],
+      "files": [
+        "AGENTS.md",
+        "README.en.md",
+        "README.md",
+        "scripts/smoke-desktop.mjs",
+        "scripts/verify-ui.mjs",
+        "src-tauri/src/agent_rpc.py",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/ordering.rs",
+        "src-tauri/src/sessions.rs",
+        "src-tauri/src/tasks.rs",
+        "src-tauri/src/transport.rs",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/ModelServices.tsx",
+        "src/RecordPlayer.tsx",
+        "src/SessionCenter.test.tsx",
+        "src/SessionCenter.tsx",
+        "src/locales/en.json",
+        "src/studio.css",
+        "src/types.ts",
+        "tests/test_sessions.py",
+        "workbench/remote_agent.py",
+        "workbench/sessions.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-10",
+      "source_commit": "2740dd5e9910112e1d5b9f6285b9b7ac82683231",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "参照会话浏览器重做分组列表、独立阅读页与对话目录",
+      "parent_commits": [
+        "82732ee3b696f7786bd01458868d6f7cd5ddafaa"
+      ],
+      "files": [
+        "README.md",
+        "scripts/verify-ui.mjs",
+        "src-tauri/src/sessions.rs",
+        "src/App.tsx",
+        "src/SessionCenter.test.tsx",
+        "src/SessionCenter.tsx",
+        "src/SessionText.tsx",
+        "src/locales/en.json",
+        "src/session-center.css",
+        "src/studio.css"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-11",
+      "source_commit": "246dae8a539ae68804334623cda485f4ebdc0feb",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "修复本机会话项目识别并接入原生配置与用量统计",
+      "parent_commits": [
+        "2740dd5e9910112e1d5b9f6285b9b7ac82683231"
+      ],
+      "files": [
+        "README.en.md",
+        "README.md",
+        "scripts/smoke-desktop.mjs",
+        "src-tauri/Cargo.lock",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/native_sessions.rs",
+        "src-tauri/src/sessions.rs",
+        "src/ModelServices.tsx",
+        "src/SessionCenter.tsx",
+        "src/UsagePage.tsx",
+        "src/session-center.css"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-12",
+      "source_commit": "2da13e0bbe65efa22a2ecfdff08a812e389f9094",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "新增提示词组管理并支持本机与远程工具提示词切换",
+      "parent_commits": [
+        "246dae8a539ae68804334623cda485f4ebdc0feb"
+      ],
+      "files": [
+        "README.en.md",
+        "README.md",
+        "scripts/smoke-desktop.mjs",
+        "scripts/verify-ui.mjs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/prompts.rs",
+        "src/ActionIcon.tsx",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/PromptGroups.tsx",
+        "src/locales/en.json",
+        "src/prompt-groups.css",
+        "tests/test_prompts.py",
+        "workbench/remote_agent.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-13",
+      "source_commit": "2b856a3dd6e3fe6e3e9d0c62257a37dba4759743",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "补齐用量总成本估算并将工具安装迁移至侧边栏",
+      "parent_commits": [
+        "2da13e0bbe65efa22a2ecfdff08a812e389f9094"
+      ],
+      "files": [
+        "README.en.md",
+        "README.md",
+        "docs/model-services.md",
+        "scripts/smoke-desktop.mjs",
+        "scripts/verify-ui.mjs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/native_sessions.rs",
+        "src-tauri/src/usage_pricing.rs",
+        "src-tauri/usage-pricing.json",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/UsagePage.tsx",
+        "src/UsagePricing.tsx",
+        "src/locales/en.json",
+        "src/studio.css",
+        "tests/test_usage.py",
+        "workbench/usage.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-14",
+      "source_commit": "c5cf5b61e7fdd4cae83584d48b5fdb99a7071ade",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "完善工具分类安装管理及模型服务图标开关",
+      "parent_commits": [
+        "2b856a3dd6e3fe6e3e9d0c62257a37dba4759743"
+      ],
+      "files": [
+        "README.en.md",
+        "README.md",
+        "docs/model-services.md",
+        "scripts/smoke-desktop.mjs",
+        "scripts/verify-ui.mjs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/tasks.rs",
+        "src-tauri/src/tool_management.rs",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/ModelServices.tsx",
+        "src/ToolInstallation.tsx",
+        "src/locales/en.json",
+        "src/tool-installation.css",
+        "src/types.ts",
+        "tests/test_tool_management.py",
+        "workbench/remote_agent.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-15",
+      "source_commit": "62394003965ff723566cc4751d4df4b9dee2cd4a",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "修复本机账号授权并新增 Skills 技能管理",
+      "parent_commits": [
+        "c5cf5b61e7fdd4cae83584d48b5fdb99a7071ade"
+      ],
+      "files": [
+        "README.md",
+        "docs/skills.md",
+        "scripts/package-desktop.ps1",
+        "scripts/smoke-desktop.mjs",
+        "src-tauri/Cargo.lock",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/accounts.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/local.rs",
+        "src-tauri/src/skills.rs",
+        "src-tauri/src/tasks.rs",
+        "src-tauri/src/transport.rs",
+        "src/ActionIcon.tsx",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/SettingsPage.tsx",
+        "src/SkillsPage.test.tsx",
+        "src/SkillsPage.tsx",
+        "src/locales/en.json",
+        "src/skills.css",
+        "tests/test_skills.py",
+        "workbench/remote_agent.py",
+        "workbench/skills.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-16",
+      "source_commit": "0f927246e127d97f599941e5b80265d3f36779ee",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "完善供应商操作与浏览器授权，新增全量用量热力图、编程工具和全局网络",
+      "parent_commits": [
+        "62394003965ff723566cc4751d4df4b9dee2cd4a"
+      ],
+      "files": [
+        ".github/workflows/tauri.yml",
+        "AGENTS.md",
+        "README.en.md",
+        "README.md",
+        "docs/releases/v2.0.0-alpha.7.md",
+        "package-lock.json",
+        "package.json",
+        "scripts/build-desktop.ps1",
+        "scripts/check-version.mjs",
+        "scripts/package-desktop.ps1",
+        "scripts/smoke-desktop.mjs",
+        "scripts/verify-ui.mjs",
+        "src-tauri/Cargo.lock",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/accounts.rs",
+        "src-tauri/src/browser.rs",
+        "src-tauri/src/editor.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/local.rs",
+        "src-tauri/src/native_provider.rs",
+        "src-tauri/src/native_sessions.rs",
+        "src-tauri/src/network.rs",
+        "src-tauri/src/ordering.rs",
+        "src-tauri/src/providers.rs",
+        "src-tauri/src/sessions.rs",
+        "src-tauri/src/settings.rs",
+        "src-tauri/src/skills.rs",
+        "src-tauri/src/tasks.rs",
+        "src-tauri/src/tool_management.rs",
+        "src-tauri/src/transport.rs",
+        "src-tauri/tauri.conf.json",
+        "src/AccountActions.test.tsx",
+        "src/AccountActions.tsx",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/HarnessAccount.tsx",
+        "src/ModelServices.tsx",
+        "src/NativeProviderRow.tsx",
+        "src/NetworkSettings.tsx",
+        "src/SettingsPage.tsx",
+        "src/ToolInstallation.tsx",
+        "src/UsageHeatmap.tsx",
+        "src/UsagePage.test.tsx",
+        "src/UsagePage.tsx",
+        "src/installableTools.ts",
+        "src/locales/en.json",
+        "src/studio.css",
+        "src/types.ts",
+        "src/usage-heatmap.css",
+        "tests/test_extra_tools.py",
+        "tests/test_usage.py",
+        "workbench/extra_tools.py",
+        "workbench/remote_agent.py",
+        "workbench/usage.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-17",
+      "source_commit": "1dd237841cd1775afdee20d5c66f313ecaeff890",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "补齐新工具图标与配置适配，完善官方供应商编辑和设备码登录",
+      "parent_commits": [
+        "0f927246e127d97f599941e5b80265d3f36779ee"
+      ],
+      "files": [
+        "README.en.md",
+        "README.md",
+        "docs/releases/v2.0.0-alpha.8.md",
+        "image/providers/README.md",
+        "image/providers/githubcopilot.svg",
+        "image/providers/grok.svg",
+        "image/providers/kimi-color.svg",
+        "image/providers/qwen-color.svg",
+        "package-lock.json",
+        "package.json",
+        "scripts/smoke-desktop.mjs",
+        "scripts/verify-ui.mjs",
+        "src-tauri/Cargo.lock",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/accounts.rs",
+        "src-tauri/src/extra_tools.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/local.rs",
+        "src-tauri/src/official_provider.rs",
+        "src-tauri/src/ordering.rs",
+        "src-tauri/src/prompts.rs",
+        "src-tauri/src/providers.rs",
+        "src-tauri/src/settings.rs",
+        "src-tauri/src/skills.rs",
+        "src-tauri/src/store.rs",
+        "src-tauri/src/tasks.rs",
+        "src-tauri/tauri.conf.json",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/HarnessAccount.tsx",
+        "src/ModelServices.tsx",
+        "src/OfficialProviderEditor.tsx",
+        "src/ProviderPage.tsx",
+        "src/RecordPlayer.tsx",
+        "src/SessionCenter.tsx",
+        "src/SettingsPage.tsx",
+        "src/SkillsPage.tsx",
+        "src/ToolInstallation.tsx",
+        "src/catalog.ts",
+        "src/installableTools.ts",
+        "src/providerConfig.ts",
+        "src/skills.css",
+        "src/studio.css",
+        "src/style.css",
+        "src/types.ts",
+        "tests/test_extra_tools.py",
+        "workbench/extra_tools.py",
+        "workbench/remote_agent.py",
+        "workbench/skills.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-18",
+      "source_commit": "cf428892db7a66d2d903c68ad154d2c24b384c18",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "修正 Grok 模型选择并完善隔离桌面验收",
+      "parent_commits": [
+        "1dd237841cd1775afdee20d5c66f313ecaeff890"
+      ],
+      "files": [
+        "scripts/smoke-desktop.mjs",
+        "src-tauri/src/extra_tools.rs",
+        "src-tauri/src/local.rs"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-19",
+      "source_commit": "cf6b84cdb47c620941d7956ea948179d835e05a4",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "完善官方供应商配置表单布局",
+      "parent_commits": [
+        "cf428892db7a66d2d903c68ad154d2c24b384c18"
+      ],
+      "files": [
+        "src/OfficialProviderEditor.tsx",
+        "src/studio.css"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-20",
+      "source_commit": "c0659884b22ae67e841be3e13fce5919a11b25b0",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "新增模型路由故障转移与整流，支持提示词跨工具复制",
+      "parent_commits": [
+        "cf6b84cdb47c620941d7956ea948179d835e05a4"
+      ],
+      "files": [
+        "docs/model-routing.md",
+        "package-lock.json",
+        "package.json",
+        "scripts/package-desktop.ps1",
+        "scripts/verify-ui.mjs",
+        "src-tauri/Cargo.lock",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/prompts.rs",
+        "src-tauri/src/routing.rs",
+        "src-tauri/src/tasks.rs",
+        "src-tauri/tauri.conf.json",
+        "src/PromptGroups.test.tsx",
+        "src/PromptGroups.tsx",
+        "src/RoutingSettings.tsx",
+        "src/SettingsPage.tsx",
+        "src/locales/en.json",
+        "src/prompt-groups.css",
+        "src/routing.css",
+        "tests/test_provider_tools.py",
+        "workbench/remote_agent.py"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-21",
+      "source_commit": "6cbcffb5485ff6bf7cf6915969af7cf751ae34fb",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "递增桌面打包版本至 2.0.0-alpha.10",
+      "parent_commits": [
+        "c0659884b22ae67e841be3e13fce5919a11b25b0"
+      ],
+      "files": [
+        "package-lock.json",
+        "package.json",
+        "src-tauri/Cargo.lock",
+        "src-tauri/Cargo.toml",
+        "src-tauri/tauri.conf.json"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    },
+    {
+      "record": "ES-20261115-22",
+      "source_commit": "9039b18b31a83ccb0acba028f8d7efc70272a8ac",
+      "author": "luozhang1024",
+      "author_email": "luozhang2000@gmail.com",
+      "subject": "修复工具安装依赖与乱码提示，增加实时进度和工具图标",
+      "parent_commits": [
+        "6cbcffb5485ff6bf7cf6915969af7cf751ae34fb"
+      ],
+      "files": [
+        "docs/tool-installation.md",
+        "image/tools/git.svg",
+        "image/tools/nodejs.svg",
+        "image/tools/vscode.svg",
+        "package-lock.json",
+        "package.json",
+        "scripts/verify-ui.mjs",
+        "src-tauri/Cargo.lock",
+        "src-tauri/Cargo.toml",
+        "src-tauri/src/local.rs",
+        "src-tauri/src/tasks.rs",
+        "src-tauri/src/tool_management.rs",
+        "src-tauri/tauri.conf.json",
+        "src/App.test.tsx",
+        "src/App.tsx",
+        "src/ToolInstallation.tsx",
+        "src/locales/en.json",
+        "src/tool-installation.css"
+      ],
+      "status": "ported-with-enterprise-adaptations",
+      "basis": "User explicitly requested copying their latest community code to their commercial development repository in this session on 2026-11-15. Author matches enterprise licensor. Third-party material retains its independent license; this is not an external contributor commercial grant."
+    }
+  ],
+  "review": "All intervening commits inspected for author/co-author metadata and changed paths. No additional author identities or co-author trailers were present. Third-party references and declared new dependencies checked separately; Git authorship alone is not proof of employer or other rights. No independent employer or contributor grant was fabricated. Existing baseline ownership conclusions are unchanged.",
+  "third_party": [
+    {
+      "source": "https://github.com/lobehub/lobe-icons/tree/ea434b96e75813517b377825e01c0df61dee8836",
+      "license": "MIT",
+      "local_notice": "image/providers/LICENSE"
+    },
+    {
+      "source": "https://github.com/farion1231/cc-switch/tree/27e2cffa91c091469d8106e679cae2772d47c8dd",
+      "license": "MIT",
+      "local_notice": "docs/licenses/cc-switch-MIT.txt",
+      "use": "Protocol/configuration reference and reference pricing data; retain MIT notice conservatively."
+    },
+    {
+      "source": "https://github.com/vscode-icons/vscode-icons/tree/814aab8318900f47efeae6f1c4691494ae764199",
+      "license": "MIT",
+      "local_notice": "image/tools/LICENSE-vscode-icons.txt",
+      "use": "Git and VS Code SVGs fetched from pinned upstream to establish asset source."
+    },
+    {
+      "source": "image/tools/nodejs.svg metadata",
+      "license": "CC0-1.0",
+      "local_notice": "Embedded CC0 text and source metadata retained."
+    }
+  ],
+  "new_direct_dependencies": {
+    "async-stream": "MIT",
+    "axum": "MIT",
+    "chrono": "MIT OR Apache-2.0",
+    "rusqlite": "MIT",
+    "serde_yaml": "MIT OR Apache-2.0",
+    "toml": "MIT OR Apache-2.0",
+    "zip": "MIT",
+    "zstd": "BSD-3-Clause"
+  }
+}
