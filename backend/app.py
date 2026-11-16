@@ -89,6 +89,11 @@ class WorkspaceInput(StrictModel):
     kind: Literal['local', 'ssh']
 
 
+class PaymentSettings(StrictModel):
+    manual_qr_url: str = Field(max_length=2048)
+    manual_instructions: str = Field(min_length=1, max_length=1000)
+
+
 def plan_json(row) -> dict:
     result = dict(row)
     result['entitlements'] = json.loads(result['entitlements'])
@@ -225,6 +230,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def audit(db, actor, action, target):
         db.execute('INSERT INTO audit_logs(actor_id,action,target,created_at) VALUES (?,?,?,?)',
                    (actor['id'], action, target, now()))
+
+    def payment_settings(db):
+        values = {r['key']: r['value'] for r in db.execute('SELECT * FROM platform_settings')}
+        return {'manual_qr_url': values.get('manual_qr_url', settings.manual_qr_url),
+                'manual_instructions': values.get('manual_instructions', settings.manual_instructions)}
 
     def issue_session(db, user_id, device_name, device_key=''):
         existing = db.execute('SELECT id,revoked_at FROM devices WHERE user_id=? AND client_key=?', (user_id, device_key)).fetchone() if device_key else None
@@ -444,12 +454,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post('/orders', status_code=201)
     def create_order(body: OrderInput, user=Depends(current_user)):
         rate_limit('order:' + user['id'], 30)
-        adapter = ManualPayment(settings.manual_qr_url, settings.manual_instructions) if body.channel == 'manual' else SandboxPayment()
         if body.channel == 'sandbox' and not settings.sandbox_secret:
             raise HTTPException(400, '支付沙箱未启用')
-        if body.channel == 'manual' and not settings.manual_qr_url:
-            raise HTTPException(503, '管理员尚未配置收款码')
         with database.connect() as db:
+            payment_config = payment_settings(db)
+            adapter = ManualPayment(payment_config['manual_qr_url'], payment_config['manual_instructions']) if body.channel == 'manual' else SandboxPayment()
+            if body.channel == 'manual' and not payment_config['manual_qr_url']:
+                raise HTTPException(503, '管理员尚未配置收款码')
             existing = db.execute('SELECT * FROM orders WHERE user_id=? AND idempotency_key=?', (user['id'], body.idempotency_key)).fetchone()
             if existing:
                 if existing['plan_id'] != body.plan_id or existing['channel'] != body.channel:
@@ -544,6 +555,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_plans(user=Depends(admin)):
         with database.connect() as db:
             return [plan_json(r) for r in db.execute('SELECT * FROM plans ORDER BY created_at DESC')]
+
+    @app.get('/admin/settings/payment')
+    def get_payment_settings(user=Depends(admin)):
+        with database.connect() as db:
+            return payment_settings(db)
+
+    @app.post('/admin/settings/payment')
+    def set_payment_settings(body: PaymentSettings, user=Depends(admin)):
+        from urllib.parse import urlsplit
+        if body.manual_qr_url:
+            url = urlsplit(body.manual_qr_url)
+            if url.scheme != 'https' or not url.hostname or url.username or url.password:
+                raise HTTPException(400, '收款码图片须使用不包含账号密码的 HTTPS 地址')
+        with database.connect() as db:
+            for key, value in body.model_dump().items():
+                db.execute('INSERT INTO platform_settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, value))
+            audit(db, user, 'payment.settings.update', 'manual')
+        return body.model_dump()
 
     @app.post('/admin/plans', status_code=201)
     def add_plan(body: PlanInput, user=Depends(admin)):

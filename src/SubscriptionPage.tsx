@@ -548,7 +548,7 @@ export function SubscriptionPage({
   );
 }
 
-function PlatformAdmin() {
+export function PlatformAdmin({ expanded = false }: { expanded?: boolean }) {
   const [totp, setTotp] = useState("");
   const [plans, setPlans] = useState<Plan[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -567,13 +567,24 @@ function PlatformAdmin() {
   const [transaction, setTransaction] = useState("");
   const [amount, setAmount] = useState(0);
   const [refundReference, setRefundReference] = useState("");
+  const [payment, setPayment] = useState({
+    manual_qr_url: "",
+    manual_instructions: "付款后请将订单号告知管理员，由管理员核对实际到账。",
+  });
   async function refresh() {
-    const [catalog, purchases] = await Promise.all([
+    const [catalog, purchases, paymentConfig] = await Promise.all([
       platform.request<Plan[]>("/admin/plans", "GET", undefined, totp),
       platform.request<Order[]>("/admin/orders", "GET", undefined, totp),
+      platform.request<typeof payment>(
+        "/admin/settings/payment",
+        "GET",
+        undefined,
+        totp,
+      ),
     ]);
     setPlans(catalog);
     setOrders(purchases);
+    setPayment(paymentConfig);
   }
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -588,7 +599,7 @@ function PlatformAdmin() {
     }
   }
   return (
-    <details className="subscription-panel">
+    <details className="subscription-panel" open={expanded || undefined}>
       <summary>{t("平台管理 · 试运行")}</summary>
       <p>{t("所有管理操作需要动态验证码，并写入服务端审计。")}</p>
       <label>
@@ -609,6 +620,50 @@ function PlatformAdmin() {
         {t("读取管理数据")}
       </button>
       {message && <p role="status">{message}</p>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(async () => {
+            setPayment(
+              await platform.request<typeof payment>(
+                "/admin/settings/payment",
+                "POST",
+                payment,
+                totp,
+              ),
+            );
+          });
+        }}
+      >
+        <h3>收款配置</h3>
+        <p>
+          填写你的收款二维码图片 HTTPS
+          地址。用户下单后展示此图片，由管理员核实实际到账后开通。
+        </p>
+        <label>
+          收款码图片地址
+          <input
+            type="url"
+            value={payment.manual_qr_url}
+            onChange={(e) =>
+              setPayment({ ...payment, manual_qr_url: e.target.value })
+            }
+            placeholder="https://你的域名/收款码.png"
+          />
+        </label>
+        <label>
+          付款说明
+          <input
+            required
+            maxLength={1000}
+            value={payment.manual_instructions}
+            onChange={(e) =>
+              setPayment({ ...payment, manual_instructions: e.target.value })
+            }
+          />
+        </label>
+        <button disabled={busy || totp.length !== 6}>保存收款配置</button>
+      </form>
       <form
         onSubmit={(e) => {
           e.preventDefault();

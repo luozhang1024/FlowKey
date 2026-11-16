@@ -21,19 +21,33 @@ import "./platform-auth.css";
 export function PlatformGate({
   children,
   desktop = false,
+  adminOnly = false,
 }: {
   children: React.ReactNode;
   desktop?: boolean;
+  adminOnly?: boolean;
 }) {
   const signedIn = useSyncExternalStore(
     subscribePlatformSession,
     platformSignedIn,
   );
-  return signedIn ? <>{children}</> : <PlatformAuth desktop={desktop} />;
+  return signedIn ? (
+    <>{children}</>
+  ) : (
+    <PlatformAuth desktop={desktop} adminOnly={adminOnly} />
+  );
 }
 
-export function PlatformAuth({ desktop = false }: { desktop?: boolean }) {
-  const [mode, setMode] = useState<"register" | "login">("register");
+export function PlatformAuth({
+  desktop = false,
+  adminOnly = false,
+}: {
+  desktop?: boolean;
+  adminOnly?: boolean;
+}) {
+  const [mode, setMode] = useState<"register" | "login">(
+    adminOnly ? "login" : "register",
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -113,7 +127,11 @@ export function PlatformAuth({ desktop = false }: { desktop?: boolean }) {
         // Validate the session before allowing the workspace to mount.
         const validation = new PlatformApi(api.baseUrl);
         validation.setTokens(tokens);
-        await validation.request("/me");
+        const me = await validation.request<{ role: string }>("/me");
+        if (adminOnly && me.role !== "admin") {
+          await validation.request("/auth/logout", "POST");
+          throw new Error(t("此账号没有管理员权限，请使用管理员账号登录。"));
+        }
         if (!cancelled && api === platform) api.setTokens(tokens);
       } catch (e) {
         if (!cancelled) {
@@ -143,10 +161,18 @@ export function PlatformAuth({ desktop = false }: { desktop?: boolean }) {
       <div className="platform-auth-layout">
         <section className="platform-auth-intro">
           <span className="platform-auth-eyebrow">YOUR AI WORKSPACE</span>
-          <h1>{t("从一个账号，开始你的 AI 工作空间。")}</h1>
+          <h1>
+            {t(
+              adminOnly
+                ? "Edge Switch 管理后台"
+                : "从一个账号，开始你的 AI 工作空间。",
+            )}
+          </h1>
           <p>
             {t(
-              "注册并登录后，连接设备、安装开发工具，管理你的模型服务与订阅。",
+              adminOnly
+                ? "管理套餐价格、用户订单和平台运营配置。"
+                : "注册并登录后，连接设备、安装开发工具，管理你的模型服务与订阅。",
             )}
           </p>
           <div className="platform-auth-tiers">
@@ -158,7 +184,11 @@ export function PlatformAuth({ desktop = false }: { desktop?: boolean }) {
             ))}
           </div>
           <p className="platform-auth-footnote">
-            {t("已有账号可直接登录；新用户请先完成注册。")}
+            {t(
+              adminOnly
+                ? "仅管理员可进入，敏感操作需要动态验证码。"
+                : "已有账号可直接登录；新用户请先完成注册。",
+            )}
           </p>
         </section>
         <section className="platform-auth-card" aria-label={t("平台账号")}>
@@ -167,20 +197,22 @@ export function PlatformAuth({ desktop = false }: { desktop?: boolean }) {
             role="tablist"
             aria-label={t("账号操作")}
           >
-            <button
-              role="tab"
-              aria-selected={mode === "register"}
-              disabled={busy}
-              onClick={() => {
-                setMode("register");
-                setError("");
-                setMessage("");
-                setPassword("");
-                setRepeat("");
-              }}
-            >
-              {t("注册账号")}
-            </button>
+            {!adminOnly && (
+              <button
+                role="tab"
+                aria-selected={mode === "register"}
+                disabled={busy}
+                onClick={() => {
+                  setMode("register");
+                  setError("");
+                  setMessage("");
+                  setPassword("");
+                  setRepeat("");
+                }}
+              >
+                {t("注册账号")}
+              </button>
+            )}
             <button
               role="tab"
               aria-selected={mode === "login"}
@@ -244,7 +276,13 @@ export function PlatformAuth({ desktop = false }: { desktop?: boolean }) {
                   setRepeat("");
                   setMessage(t("注册成功，请使用刚注册的账号登录。"));
                 } else {
-                  await validation.request("/me");
+                  const me = await validation.request<{ role: string }>("/me");
+                  if (adminOnly && me.role !== "admin") {
+                    await validation.request("/auth/logout", "POST");
+                    throw new Error(
+                      t("此账号没有管理员权限，请使用管理员账号登录。"),
+                    );
+                  }
                   if (live.current && api === platform) api.setTokens(tokens);
                 }
               });

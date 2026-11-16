@@ -112,20 +112,26 @@ try {
   const errors = [];
   for (const page of [user, admin])
     page.on("pageerror", (error) => errors.push(error.message));
-  await admin.goto(`http://127.0.0.1:${webPort}/account.html`);
-  await admin.getByRole("tab", { name: "登录账号", exact: true }).click();
+  await admin.goto(`http://127.0.0.1:${webPort}/admin.html`);
+  await expect(admin.getByRole("tab", { name: "注册账号" })).toHaveCount(0);
   await admin.getByLabel("邮箱", { exact: true }).fill("admin@example.test");
   await admin.getByLabel("密码（至少 12 位）").fill("test-password-1234");
   await admin
     .getByRole("button", { name: "登录并进入工作台", exact: true })
     .click();
-  for (const tier of ["Plus", "Pro", "Max"])
-    await expect(
-      admin.getByRole("button", { name: `订阅 ${tier}`, exact: true }),
-    ).toBeVisible();
-  await admin.getByText("平台管理 · 试运行", { exact: true }).click();
+  await expect(
+    admin.getByRole("heading", { name: "Edge Switch 管理后台" }),
+  ).toBeVisible();
   await admin.getByLabel("管理员动态验证码").fill(totp());
   await admin.getByRole("button", { name: "读取管理数据" }).click();
+  await expect(admin.getByLabel("收款码图片地址")).toHaveValue(
+    env.EDGE_MANUAL_QR_URL,
+  );
+  await admin
+    .getByLabel("付款说明", { exact: true })
+    .fill("请附订单号并联系管理员核对到账。");
+  await admin.getByRole("button", { name: "保存收款配置" }).click();
+  await expect(admin.getByRole("status")).toHaveText("操作完成");
   // Adjust the default Plus price by publishing a new version. Old purchases retain snapshots.
   await admin
     .getByLabel("选择要调整的套餐", { exact: true })

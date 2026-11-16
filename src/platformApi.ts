@@ -115,6 +115,15 @@ export function platformUrl(value: string): string {
 
 // Tokens live only in memory. Only the public service URL and a non-secret device key persist.
 function initialUrl() {
+  // Published web pages use their own reverse-proxied API, including changing tunnel domains.
+  if (
+    typeof window !== "undefined" &&
+    !import.meta.env.DEV &&
+    /^https?:$/.test(window.location.protocol) &&
+    /\/(admin|account)(\.html)?\/?$/.test(window.location.pathname)
+  ) {
+    return window.location.origin + "/api";
+  }
   try {
     return platformUrl(
       window.localStorage.getItem("edge-platform-url") ||

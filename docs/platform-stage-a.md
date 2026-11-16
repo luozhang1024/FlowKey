@@ -130,6 +130,35 @@ manual_review → 管理员核实并重试发放 → paid_pending_grant → paid
 
 SQLite WAL、`synchronous=FULL` 与事务保证已提交订单的持久化边界；硬件断电安全仍取决于存储与文件系统。使用可靠存储及电源，不把数据库放在不可靠的网络共享/TF 卡上。当前数据库访问集中在 `backend/db.py`，迁移 PostgreSQL 时仍需实现相应 SQL/事务适配，不宣称可以直接替换连接字符串。
 
+### 独立 Web 管理后台与外网入口
+
+`npm run build` 生成独立管理员页面 `dist/web/admin.html`。管理员直接登录；普通用户不能进入管理页，用户注册与订阅入口为 `/account.html`。网页版自动使用同站点 `/api`，无需在浏览器填写板卡回环地址。桌面版仍使用自己的平台连接设置。
+
+当前板卡已部署：
+
+- 外网管理后台：<https://qmb3568.tail1f3c61.ts.net:8443/admin.html>
+- 局域网管理后台：<http://192.168.0.168:8092/admin.html>
+- 外网用户注册与订阅：<https://qmb3568.tail1f3c61.ts.net:8443/account.html>
+- 桌面客户端可配置的平台 API：`https://qmb3568.tail1f3c61.ts.net:8443/api`
+
+管理员账号为 `admin@edge-switch.local`。初始密码与认证器 Base32 种子保存在板卡 `/etc/edge-switch/initial-admin.txt`，本机私有副本为 `build/board-deployment/initial-admin.txt`，不入库。将种子导入认证器，使用其当前六位动态验证码读取管理数据和执行管理操作。不要把管理员凭据发给普通用户。
+
+管理页支持套餐草稿、价格/有效期/积分/环境等权益调整、发布套餐、订单人工核对开通、退款登记，以及收款码 HTTPS 图片地址和付款说明。收款配置写入数据库，修改后新订单采用新设置；真实支付渠道签名密钥仍只由服务器配置。此阶段未接入模型网关和供应商管理。
+
+板卡静态站点目录为 `/opt/edge-switch/web`；[Nginx 配置](../backend/edge-switch-web.nginx.conf) 独立监听 `8092`，将 `/api/` 转发到本机 `8090`。更新时先备份数据库，再上传 `backend/` 和构建后的 `dist/web/`，保持原数据库和私有环境文件，重启 `edge-switch` 服务。
+
+安装 Web 入口（需先安装 Nginx）：
+
+```bash
+sudo install -m 644 /opt/edge-switch/backend/edge-switch-web.nginx.conf /etc/nginx/sites-available/edge-switch-web
+sudo ln -sfn /etc/nginx/sites-available/edge-switch-web /etc/nginx/sites-enabled/edge-switch-web
+sudo nginx -t && sudo systemctl reload nginx
+sudo tailscale funnel --bg --https=8443 http://127.0.0.1:8092
+sudo tailscale funnel status
+```
+
+外网使用板卡现有 Tailscale Funnel 的 HTTPS 穿透，不需要路由器端口映射，也不依赖 Windows SSH 转发或 MobaXterm。保留原有 `443 → 8080` 应用，Edge Switch 单独使用 `8443 → 8092`。需要板卡、`edge-switch`、Nginx 和 Tailscale 持续在线，且 Tailscale 身份有效；本次检查板卡身份于 2026-12-14 到期，应由设备管理员届时续期。停止此入口可执行 `sudo tailscale funnel --https=8443 off`，不影响原有 443 入口。
+
 ### 备份与恢复
 
 ```bash

@@ -360,3 +360,19 @@ def test_publishing_price_adjustment_replaces_saleable_tier(platform):
     assert client.get('/orders/' + purchase['id'], headers=auth(user)).json()['snapshot']['price_cents'] == 2900
     confirm(platform, purchase)
     assert client.get('/subscription', headers=auth(user)).json()['balance'] == 1000
+
+
+def test_web_payment_settings_authorized_persistent_and_used_for_checkout(platform):
+    app, client, settings, admin, user, _ = platform
+    payload = {'manual_qr_url': 'https://example.test/new-qr.png', 'manual_instructions': '请核对订单金额'}
+    assert client.post('/admin/settings/payment', headers=auth(user, True), json=payload).status_code == 403
+    assert client.post('/admin/settings/payment', headers=auth(admin), json=payload).status_code == 403
+    assert client.post('/admin/settings/payment', headers=auth(admin, True), json={**payload, 'manual_qr_url': 'http://example.test/qr'}).status_code == 400
+    result = client.post('/admin/settings/payment', headers=auth(admin, True), json=payload)
+    assert result.status_code == 200
+    assert client.get('/admin/settings/payment', headers=auth(admin, True)).json() == payload
+    purchase = order(platform, publish(platform))
+    assert purchase['checkout']['qr_url'] == payload['manual_qr_url']
+    assert purchase['checkout']['instructions'] == payload['manual_instructions']
+    with TestClient(create_app(settings)) as restarted:
+        assert restarted.get('/admin/settings/payment', headers=auth(admin, True)).json() == payload

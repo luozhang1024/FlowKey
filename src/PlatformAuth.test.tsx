@@ -23,6 +23,20 @@ afterEach(() => {
 });
 
 describe("启动账号入口", () => {
+  it("管理入口只提供登录，不提供普通账号注册", async () => {
+    render(
+      <PlatformGate adminOnly>
+        <p>管理后台内容</p>
+      </PlatformGate>,
+    );
+    expect(
+      screen.getByRole("heading", { name: "Edge Switch 管理后台" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "注册账号" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "登录账号" })).toBeTruthy();
+    expect(screen.queryByLabelText("确认密码")).toBeNull();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  });
   it("服务离线也显示注册登录表单，未登录不挂载工作台", async () => {
     const mounted = vi.fn();
     function Workspace() {
