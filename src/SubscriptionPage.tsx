@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { configurePlatform, platform } from "./platformApi";
+import { configurePlatform, platform, paymentQrUrl } from "./platformApi";
 import { t } from "./i18n";
 import "./subscription.css";
 
@@ -78,6 +78,7 @@ export function SubscriptionPage({
     local_auth: boolean;
     oidc: boolean;
     channels: string[];
+    manual_methods?: string[];
   } | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [summary, setSummary] = useState<Subscription | null>(null);
@@ -87,6 +88,7 @@ export function SubscriptionPage({
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [entries, setEntries] = useState<Ledger[]>([]);
   const [channel, setChannel] = useState("manual");
+  const [manualMethod, setManualMethod] = useState("wechat");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function load() {
@@ -134,6 +136,7 @@ export function SubscriptionPage({
       await platform.request<NonNullable<typeof config>>("/auth/config");
     setConfig(result);
     setChannel(result.channels[0]);
+    setManualMethod(result.manual_methods?.[0] || "wechat");
   }
   useEffect(() => {
     void run(async () => {
@@ -300,6 +303,23 @@ export function SubscriptionPage({
                 ))}
               </select>
             </label>
+            {channel === "manual" && (
+              <label>
+                扫码付款方式
+                <select
+                  value={manualMethod}
+                  onChange={(e) => setManualMethod(e.target.value)}
+                >
+                  {(config?.manual_methods || ["wechat", "alipay"]).map(
+                    (method) => (
+                      <option key={method} value={method}>
+                        {method === "alipay" ? "支付宝" : "微信支付"}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+            )}
             {!plans.length && <p>{t("暂无已发布套餐，请联系管理员。")}</p>}
             <div className="subscription-plans">
               {plans.map((plan) => (
@@ -343,6 +363,7 @@ export function SubscriptionPage({
                           {
                             plan_id: plan.id,
                             channel,
+                            manual_method: manualMethod,
                             idempotency_key: crypto.randomUUID(),
                           },
                         );
@@ -374,10 +395,10 @@ export function SubscriptionPage({
                     {t("支付截止时间")}：{date(selected.expires_at)}
                   </p>
                   {selected.checkout?.qr_url &&
-                    /^https:\/\//.test(selected.checkout.qr_url) && (
+                    paymentQrUrl(selected.checkout.qr_url) && (
                       <img
                         className="subscription-qr"
-                        src={selected.checkout.qr_url}
+                        src={paymentQrUrl(selected.checkout.qr_url)}
                         alt={t("收款二维码")}
                         referrerPolicy="no-referrer"
                       />
@@ -541,366 +562,19 @@ export function SubscriptionPage({
               </div>
             ))}
           </div>
-          {user.role === "admin" && <PlatformAdmin />}
+          {user.role === "admin" && (
+            <p>
+              <a
+                href={new URL("/admin.html", platform.baseUrl).href}
+                target="_blank"
+                rel="noreferrer"
+              >
+                打开平台管理后台 →
+              </a>
+            </p>
+          )}
         </>
       )}
     </section>
-  );
-}
-
-export function PlatformAdmin({ expanded = false }: { expanded?: boolean }) {
-  const [totp, setTotp] = useState("");
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [name, setName] = useState("Plus");
-  const [price, setPrice] = useState(2900);
-  const [credits, setCredits] = useState(100000);
-  const [days, setDays] = useState(30);
-  const [spaces, setSpaces] = useState(3);
-  const [prompts, setPrompts] = useState(10);
-  const [baseEntitlements, setBaseEntitlements] = useState<
-    Plan["entitlements"]
-  >({ workspaces: 3, prompt_groups: 10, tools: ["codex"] });
-  const [kind, setKind] = useState("subscription");
-  const [transaction, setTransaction] = useState("");
-  const [amount, setAmount] = useState(0);
-  const [refundReference, setRefundReference] = useState("");
-  const [payment, setPayment] = useState({
-    manual_qr_url: "",
-    manual_instructions: "付款后请将订单号告知管理员，由管理员核对实际到账。",
-  });
-  async function refresh() {
-    const [catalog, purchases, paymentConfig] = await Promise.all([
-      platform.request<Plan[]>("/admin/plans", "GET", undefined, totp),
-      platform.request<Order[]>("/admin/orders", "GET", undefined, totp),
-      platform.request<typeof payment>(
-        "/admin/settings/payment",
-        "GET",
-        undefined,
-        totp,
-      ),
-    ]);
-    setPlans(catalog);
-    setOrders(purchases);
-    setPayment(paymentConfig);
-  }
-  async function run(action: () => Promise<void>) {
-    setBusy(true);
-    setMessage("");
-    try {
-      await action();
-      setMessage(t("操作完成"));
-    } catch (e) {
-      setMessage(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <details className="subscription-panel" open={expanded || undefined}>
-      <summary>{t("平台管理 · 试运行")}</summary>
-      <p>{t("所有管理操作需要动态验证码，并写入服务端审计。")}</p>
-      <label>
-        {t("管理员动态验证码")}
-        <input
-          value={totp}
-          type="password"
-          inputMode="numeric"
-          maxLength={6}
-          autoComplete="one-time-code"
-          onChange={(e) => setTotp(e.target.value)}
-        />
-      </label>
-      <button
-        disabled={busy || totp.length !== 6}
-        onClick={() => void run(refresh)}
-      >
-        {t("读取管理数据")}
-      </button>
-      {message && <p role="status">{message}</p>}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run(async () => {
-            setPayment(
-              await platform.request<typeof payment>(
-                "/admin/settings/payment",
-                "POST",
-                payment,
-                totp,
-              ),
-            );
-          });
-        }}
-      >
-        <h3>收款配置</h3>
-        <p>
-          填写你的收款二维码图片 HTTPS
-          地址。用户下单后展示此图片，由管理员核实实际到账后开通。
-        </p>
-        <label>
-          收款码图片地址
-          <input
-            type="url"
-            value={payment.manual_qr_url}
-            onChange={(e) =>
-              setPayment({ ...payment, manual_qr_url: e.target.value })
-            }
-            placeholder="https://你的域名/收款码.png"
-          />
-        </label>
-        <label>
-          付款说明
-          <input
-            required
-            maxLength={1000}
-            value={payment.manual_instructions}
-            onChange={(e) =>
-              setPayment({ ...payment, manual_instructions: e.target.value })
-            }
-          />
-        </label>
-        <button disabled={busy || totp.length !== 6}>保存收款配置</button>
-      </form>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run(async () => {
-            await platform.request(
-              "/admin/plans",
-              "POST",
-              {
-                name,
-                kind,
-                price_cents: price,
-                credits,
-                duration_days: days,
-                entitlements: {
-                  ...baseEntitlements,
-                  workspaces: spaces,
-                  prompt_groups: prompts,
-                },
-              },
-              totp,
-            );
-            await refresh();
-          });
-        }}
-      >
-        <h3>{t("创建套餐版本")}</h3>
-        <p>
-          {t(
-            "选择已有套餐可修改价格和权益，保存并发布新版本后生效，历史订单保持原价。",
-          )}
-        </p>
-        <label>
-          {t("选择要调整的套餐")}
-          <select
-            aria-label={t("选择要调整的套餐")}
-            defaultValue=""
-            onChange={(e) => {
-              const plan = plans.find((p) => p.id === e.target.value);
-              if (!plan) return;
-              setName(plan.name);
-              setKind(plan.kind);
-              setPrice(plan.price_cents);
-              setCredits(plan.credits);
-              setDays(plan.duration_days);
-              setSpaces(plan.entitlements.workspaces);
-              setPrompts(plan.entitlements.prompt_groups);
-              setBaseEntitlements(plan.entitlements);
-            }}
-          >
-            <option value="">{t("新建套餐")}</option>
-            {plans.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {money(p.price_cents)} ·{" "}
-                {t(p.published ? "已发布" : "未发布")}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t("名称")}
-          <input
-            required
-            value={name}
-            maxLength={100}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <label>
-          {t("商品类型")}
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="subscription">{t("套餐")}</option>
-            <option value="credits">{t("积分包")}</option>
-          </select>
-        </label>
-        {[
-          ["价格（分）", price, setPrice],
-          ["积分", credits, setCredits],
-          ["有效天数", days, setDays],
-          ["工作环境上限", spaces, setSpaces],
-          ["提示词组上限", prompts, setPrompts],
-        ].map(([label, value, setter]) => (
-          <label key={String(label)}>
-            {t(String(label))}
-            <input
-              type="number"
-              required
-              min={label === "提示词组上限" ? 0 : 1}
-              step={1}
-              value={value as number}
-              onChange={(e) =>
-                (setter as (value: number) => void)(Number(e.target.value))
-              }
-            />
-          </label>
-        ))}
-        <button disabled={busy || totp.length !== 6}>{t("保存为草稿")}</button>
-      </form>
-      {plans.map((plan) => (
-        <div className="subscription-row" key={plan.id}>
-          <span>
-            {plan.name} · {money(plan.price_cents)} ·{" "}
-            {t(plan.published ? "已发布" : "未发布")}
-          </span>
-          <button
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await platform.request(
-                  `/admin/plans/${plan.id}/publish`,
-                  "POST",
-                  { published: !plan.published },
-                  totp,
-                );
-                await refresh();
-              })
-            }
-          >
-            {t(plan.published ? "停用" : "发布")}
-          </button>
-        </div>
-      ))}
-      <h3>{t("人工收款核对 / 退款登记")}</h3>
-      <p>
-        {t(
-          "先在支付应用核实到账或完成退款，再登记真实流水。已使用权益须先人工核算。",
-        )}
-      </p>
-      <label>
-        {t("收款交易流水号")}
-        <input
-          value={transaction}
-          onChange={(e) => setTransaction(e.target.value)}
-        />
-      </label>
-      <label>
-        {t("核实到账金额（分）")}
-        <input
-          type="number"
-          min={1}
-          step={1}
-          value={amount}
-          onChange={(e) => setAmount(Number(e.target.value))}
-        />
-      </label>
-      <label>
-        {t("原渠道退款流水号")}
-        <input
-          value={refundReference}
-          onChange={(e) => setRefundReference(e.target.value)}
-        />
-      </label>
-      {orders.map((order) => (
-        <div className="subscription-row" key={order.id}>
-          <span>
-            {order.snapshot.name} · {money(order.snapshot.price_cents)} ·{" "}
-            {t(statusLabels[order.status] || order.status)}
-            <small>
-              {order.id} · {order.user_id}
-            </small>
-          </span>
-          {order.channel === "manual" &&
-            ["pending", "cancelled", "manual_review"].includes(
-              order.status,
-            ) && (
-              <button
-                disabled={busy || !transaction || amount < 1}
-                onClick={() => {
-                  if (
-                    !window.confirm(
-                      t("已核实此订单实际到账，并确认金额与流水无误？"),
-                    )
-                  )
-                    return;
-                  void run(async () => {
-                    await platform.request(
-                      `/admin/orders/${order.id}/confirm`,
-                      "POST",
-                      {
-                        transaction_id: transaction,
-                        amount_cents: amount,
-                        currency: "CNY",
-                      },
-                      totp,
-                    );
-                    await refresh();
-                  });
-                }}
-              >
-                {t("确认收款并开通")}
-              </button>
-            )}
-          {["paid_pending_grant", "manual_review"].includes(order.status) && (
-            <button
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await platform.request(
-                    `/admin/orders/${order.id}/retry-grant`,
-                    "POST",
-                    undefined,
-                    totp,
-                  );
-                  await refresh();
-                })
-              }
-            >
-              {t("补发 / 重试")}
-            </button>
-          )}
-          {["paid", "manual_review", "paid_pending_grant"].includes(
-            order.status,
-          ) && (
-            <button
-              disabled={busy || !refundReference}
-              onClick={() => {
-                if (
-                  !window.confirm(
-                    t("已在原支付渠道完成退款，并确认收回此订单权益？"),
-                  )
-                )
-                  return;
-                void run(async () => {
-                  await platform.request(
-                    `/admin/orders/${order.id}/refund`,
-                    "POST",
-                    { reference: refundReference },
-                    totp,
-                  );
-                  await refresh();
-                });
-              }}
-            >
-              {t("登记退款并收回权益")}
-            </button>
-          )}
-        </div>
-      ))}
-    </details>
   );
 }

@@ -2,6 +2,7 @@
 import json
 import secrets
 import sqlite3
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -9,7 +10,7 @@ import httpx
 import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .config import Settings
@@ -71,6 +72,7 @@ class OrderInput(StrictModel):
     plan_id: str = Field(min_length=1, max_length=64)
     channel: Literal['manual', 'sandbox'] = 'manual'
     idempotency_key: str = Field(min_length=16, max_length=128)
+    manual_method: Literal['wechat', 'alipay'] = 'wechat'
 
 
 class Confirmation(StrictModel):
@@ -91,6 +93,7 @@ class WorkspaceInput(StrictModel):
 
 class PaymentSettings(StrictModel):
     manual_qr_url: str = Field(max_length=2048)
+    alipay_qr_url: str = Field(default='payments/manual/qr/alipay', max_length=2048)
     manual_instructions: str = Field(min_length=1, max_length=1000)
 
 
@@ -219,12 +222,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(401, '请重新登录平台账号')
             return dict(row)
 
-    def admin(user=Depends(current_user), x_admin_totp: str = Header(default='')):
+    def admin_reader(user=Depends(current_user)):
         if user['role'] != 'admin':
             raise HTTPException(403, '需要管理员权限')
-        rate_limit('mfa:' + user['id'], 30)
-        if not verify_totp(settings.admin_totp_secret, x_admin_totp):
-            raise HTTPException(403, '需要有效的管理员动态验证码')
+        return user
+
+    def admin(user=Depends(admin_reader), x_admin_totp: str = Header(default='')):
+        if settings.admin_mfa_required:
+            rate_limit('mfa:' + user['id'], 30)
+            if not verify_totp(settings.admin_totp_secret, x_admin_totp):
+                raise HTTPException(403, '需要有效的管理员动态验证码')
         return user
 
     def audit(db, actor, action, target):
@@ -233,7 +240,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def payment_settings(db):
         values = {r['key']: r['value'] for r in db.execute('SELECT * FROM platform_settings')}
-        return {'manual_qr_url': values.get('manual_qr_url', settings.manual_qr_url),
+        return {'manual_qr_url': values.get('manual_qr_url', settings.manual_qr_url or 'payments/manual/qr/wechat'),
+                'alipay_qr_url': values.get('alipay_qr_url', 'payments/manual/qr/alipay'),
                 'manual_instructions': values.get('manual_instructions', settings.manual_instructions)}
 
     def issue_session(db, user_id, device_name, device_key=''):
@@ -259,7 +267,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get('/auth/config')
     def auth_config():
+        with database.connect() as db:
+            payment = payment_settings(db)
         return {'local_auth': settings.local_auth, 'oidc': bool(settings.oidc_issuer and settings.oidc_client_id),
+                'manual_methods': [method for method, key in [('wechat', 'manual_qr_url'), ('alipay', 'alipay_qr_url')] if payment[key]],
                 'channels': ['manual'] + (['sandbox'] if settings.sandbox_secret else [])}
 
     @app.post('/auth/register', status_code=201)
@@ -451,6 +462,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return [dict(r) for r in db.execute('''SELECT e.*,l.expires_at FROM ledger_entries e
                 JOIN credit_lots l ON l.id=e.lot_id WHERE e.user_id=? AND e.id<? ORDER BY e.id DESC LIMIT 100''', (user['id'], before))]
 
+    @app.get('/payments/manual/qr/{method}')
+    def manual_qr(method: Literal['wechat', 'alipay']):
+        filename = '微信收款码.png' if method == 'wechat' else '支付宝收款码.png'
+        path = Path(__file__).resolve().parent.parent / 'image' / filename
+        if not path.is_file():
+            raise HTTPException(404, '收款码图片尚未部署')
+        return FileResponse(path, media_type='image/png')
+
     @app.post('/orders', status_code=201)
     def create_order(body: OrderInput, user=Depends(current_user)):
         rate_limit('order:' + user['id'], 30)
@@ -458,13 +477,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, '支付沙箱未启用')
         with database.connect() as db:
             payment_config = payment_settings(db)
-            adapter = ManualPayment(payment_config['manual_qr_url'], payment_config['manual_instructions']) if body.channel == 'manual' else SandboxPayment()
-            if body.channel == 'manual' and not payment_config['manual_qr_url']:
+            qr = payment_config['alipay_qr_url' if body.manual_method == 'alipay' else 'manual_qr_url']
+            adapter = ManualPayment(qr, payment_config['manual_instructions']) if body.channel == 'manual' else SandboxPayment()
+            if body.channel == 'manual' and not qr:
                 raise HTTPException(503, '管理员尚未配置收款码')
             existing = db.execute('SELECT * FROM orders WHERE user_id=? AND idempotency_key=?', (user['id'], body.idempotency_key)).fetchone()
             if existing:
                 if existing['plan_id'] != body.plan_id or existing['channel'] != body.channel:
                     raise HTTPException(409, '幂等键已用于其他商品或渠道')
+                old_method = json.loads(existing['checkout'] or '{}').get('method')
+                if body.channel == 'manual' and old_method and old_method != body.manual_method:
+                    raise HTTPException(409, '幂等键已用于其他支付方式')
                 return order_json(existing)
             plan = db.execute('SELECT * FROM plans WHERE id=? AND published=1', (body.plan_id,)).fetchone()
             if not plan:
@@ -483,6 +506,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         raise HTTPException(409, '请先完成或取消已有套餐订单')
             order_id = uid()
             checkout = adapter.checkout({'id': order_id})
+            if body.channel == 'manual':
+                checkout['method'] = body.manual_method
             db.execute('INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?)',
                        (order_id, user['id'], body.idempotency_key, plan['id'], json.dumps(plan_json(plan)),
                         body.channel, 'pending', now(), now() + 1800, json.dumps(checkout)))
@@ -551,23 +576,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db.execute('DELETE FROM workspaces WHERE id=? AND user_id=?', (workspace_id, user['id']))
         return {'ok': True}
 
+    @app.get('/admin/overview')
+    def admin_overview(user=Depends(admin_reader)):
+        with database.connect() as db:
+            return {
+                'users': db.execute('SELECT COUNT(*) FROM users').fetchone()[0],
+                'active_subscriptions': db.execute('SELECT COUNT(DISTINCT user_id) FROM subscriptions WHERE revoked_at IS NULL AND expires_at>?', (now(),)).fetchone()[0],
+                'pending_orders': db.execute("SELECT COUNT(*) FROM orders WHERE status='pending' AND expires_at>?", (now(),)).fetchone()[0],
+                'paid_orders': db.execute("SELECT COUNT(*) FROM orders WHERE status='paid'").fetchone()[0],
+                'revenue_cents': db.execute('SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE refund_reference IS NULL').fetchone()[0],
+                'published_plans': db.execute('SELECT COUNT(*) FROM plans WHERE published=1').fetchone()[0],
+                'admin_mfa_required': settings.admin_mfa_required,
+                'gateway_available': False,
+            }
+
+    @app.get('/admin/users')
+    def admin_users(user=Depends(admin_reader)):
+        with database.connect() as db:
+            return [dict(r) for r in db.execute('''SELECT u.id,u.email,u.role,u.created_at,
+                (SELECT COUNT(*) FROM workspaces w WHERE w.user_id=u.id) AS workspaces,
+                (SELECT name FROM subscriptions s WHERE s.user_id=u.id AND s.revoked_at IS NULL
+                  AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1) AS subscription
+                FROM users u ORDER BY u.created_at DESC,u.id LIMIT 200''', (now(),))]
+
     @app.get('/admin/plans')
-    def admin_plans(user=Depends(admin)):
+    def admin_plans(user=Depends(admin_reader)):
         with database.connect() as db:
             return [plan_json(r) for r in db.execute('SELECT * FROM plans ORDER BY created_at DESC')]
 
     @app.get('/admin/settings/payment')
-    def get_payment_settings(user=Depends(admin)):
+    def get_payment_settings(user=Depends(admin_reader)):
         with database.connect() as db:
             return payment_settings(db)
 
     @app.post('/admin/settings/payment')
     def set_payment_settings(body: PaymentSettings, user=Depends(admin)):
         from urllib.parse import urlsplit
-        if body.manual_qr_url:
-            url = urlsplit(body.manual_qr_url)
-            if url.scheme != 'https' or not url.hostname or url.username or url.password:
-                raise HTTPException(400, '收款码图片须使用不包含账号密码的 HTTPS 地址')
+        for value in (body.manual_qr_url, body.alipay_qr_url):
+            if not value or value in ('payments/manual/qr/wechat', 'payments/manual/qr/alipay'):
+                continue
+            try:
+                url = urlsplit(value)
+                valid = url.scheme == 'https' and url.hostname and not url.username and not url.password
+            except ValueError:
+                valid = False
+            if not valid:
+                raise HTTPException(400, '收款码须使用内置图片或不包含账号密码的 HTTPS 地址')
         with database.connect() as db:
             for key, value in body.model_dump().items():
                 db.execute('INSERT INTO platform_settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, value))
@@ -599,9 +653,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {'ok': True}
 
     @app.get('/admin/orders')
-    def admin_orders(user=Depends(admin)):
+    def admin_orders(user=Depends(admin_reader)):
         with database.connect() as db:
-            return [order_json(r) for r in db.execute('SELECT * FROM orders ORDER BY created_at DESC,id DESC LIMIT 200')]
+            return [order_json(r) for r in db.execute('SELECT o.*,u.email FROM orders o JOIN users u ON u.id=o.user_id ORDER BY o.created_at DESC,o.id DESC LIMIT 200')]
 
     @app.post('/admin/orders/{order_id}/confirm')
     def confirm_payment(order_id: str, body: Confirmation, user=Depends(admin)):
@@ -659,9 +713,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {'ok': True}
 
     @app.get('/admin/audit')
-    def audit_log(user=Depends(admin)):
+    def audit_log(user=Depends(admin_reader)):
         with database.connect() as db:
-            return [dict(r) for r in db.execute('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200')]
+            return [dict(r) for r in db.execute('SELECT a.*,u.email FROM audit_logs a JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200')]
 
     return app
 

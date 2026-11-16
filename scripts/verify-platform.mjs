@@ -39,6 +39,7 @@ const env = {
   EDGE_DATABASE: join(temporary, "test.sqlite3"),
   EDGE_LOCAL_AUTH: "true",
   EDGE_ADMIN_TOTP_SECRET: "JBSWY3DPEHPK3PXP",
+  EDGE_ADMIN_MFA_REQUIRED: "false",
   EDGE_MANUAL_QR_URL: "https://example.invalid/test-only.png",
   EDGE_ORIGINS: `http://127.0.0.1:${webPort}`,
   EDGE_SANDBOX_SECRET: "test-only-secret",
@@ -120,39 +121,36 @@ try {
     .getByRole("button", { name: "登录并进入工作台", exact: true })
     .click();
   await expect(
-    admin.getByRole("heading", { name: "Edge Switch 管理后台" }),
+    admin.getByRole("heading", { name: "数据概览", exact: true }),
   ).toBeVisible();
-  await admin.getByLabel("管理员动态验证码").fill(totp());
-  await admin.getByRole("button", { name: "读取管理数据" }).click();
-  await expect(admin.getByLabel("收款码图片地址")).toHaveValue(
+  await expect(admin.getByLabel("操作动态验证码")).toHaveCount(0);
+  await admin.getByRole("button", { name: "收款设置", exact: true }).click();
+  await expect(admin.getByLabel("微信支付图片地址")).toHaveValue(
     env.EDGE_MANUAL_QR_URL,
   );
   await admin
     .getByLabel("付款说明", { exact: true })
     .fill("请附订单号并联系管理员核对到账。");
-  await admin.getByRole("button", { name: "保存收款配置" }).click();
-  await expect(admin.getByRole("status")).toHaveText("操作完成");
+  await admin.getByRole("button", { name: "保存收款设置" }).click();
+  await expect(admin.getByRole("status")).toContainText("收款设置已保存");
+  const alipay = admin.getByRole("img", { name: "支付宝收款码" });
+  await expect(alipay).toBeVisible();
+  await expect
+    .poll(() => alipay.evaluate((img) => img.naturalWidth))
+    .toBeGreaterThan(0);
   // Adjust the default Plus price by publishing a new version. Old purchases retain snapshots.
+  await admin.getByRole("button", { name: "套餐管理", exact: true }).click();
   await admin
-    .getByLabel("选择要调整的套餐", { exact: true })
-    .selectOption("default-plus-v1");
-  await admin.getByLabel("价格（分）", { exact: true }).fill("3900");
-  await admin.getByRole("button", { name: "保存为草稿" }).click();
-  await expect(
-    admin
-      .locator(".subscription-row")
-      .getByText("Plus · ¥39.00 · 未发布", { exact: true }),
-  ).toBeVisible();
-  await admin
-    .locator(".subscription-row")
-    .filter({ hasText: "Plus · ¥39.00 · 未发布" })
-    .getByRole("button", { name: "发布", exact: true })
+    .locator("tbody tr")
+    .filter({ hasText: "Plus" })
+    .getByRole("button", { name: "编辑套餐" })
     .click();
+  await admin.getByLabel("价格（元）", { exact: true }).fill("39.00");
+  await admin.getByRole("button", { name: "保存并上架" }).click();
+  await expect(admin.getByRole("status")).toContainText("套餐已保存并上架");
   await expect(
-    admin
-      .locator(".subscription-row")
-      .getByText("Plus · ¥39.00 · 已发布", { exact: true }),
-  ).toBeVisible();
+    admin.locator("tbody tr").filter({ hasText: "¥39.00" }),
+  ).toContainText("销售中");
 
   await user.goto(`http://127.0.0.1:${webPort}/account.html`);
   await expect(
@@ -191,14 +189,18 @@ try {
     fullPage: true,
   });
 
-  await admin.getByLabel("管理员动态验证码").fill(totp());
-  await admin.getByRole("button", { name: "读取管理数据" }).click();
+  await admin.getByRole("button", { name: "订单管理", exact: true }).click();
+  await admin.getByRole("button", { name: "刷新数据" }).click();
+  await admin
+    .locator("tbody tr")
+    .filter({ hasText: "friend@example.test" })
+    .getByRole("button", { name: "核对到账" })
+    .click();
   await admin.getByLabel("收款交易流水号").fill("test-bank-reference");
-  await admin.getByLabel("核实到账金额（分）").fill("3900");
-  admin.on("dialog", (dialog) => dialog.accept());
-  await admin.getByRole("button", { name: "确认收款并开通" }).click();
+  await admin.getByLabel("实际到账金额（元）").fill("39.00");
+  await admin.getByRole("button", { name: "确认到账并开通" }).click();
   await expect(
-    admin.locator(".subscription-row").filter({ hasText: orderId }),
+    admin.locator("tbody tr").filter({ hasText: "friend@example.test" }),
   ).toContainText("已开通");
   await user.getByRole("button", { name: "查询订单状态" }).click();
   await expect(user.locator(".subscription-metrics")).toContainText("100,000");

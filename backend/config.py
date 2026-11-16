@@ -11,6 +11,7 @@ class Settings:
     local_auth: bool = field(default_factory=lambda: os.getenv('EDGE_LOCAL_AUTH', 'true') == 'true')
     seed_default_plans: bool = field(default_factory=lambda: os.getenv('EDGE_SEED_DEFAULT_PLANS', 'true') == 'true')
     admin_totp_secret: str = field(default_factory=lambda: os.getenv('EDGE_ADMIN_TOTP_SECRET', ''))
+    admin_mfa_required: bool = field(default_factory=lambda: os.getenv('EDGE_ADMIN_MFA_REQUIRED', 'false') == 'true')
     manual_qr_url: str = field(default_factory=lambda: os.getenv('EDGE_MANUAL_QR_URL', ''))
     manual_instructions: str = field(default_factory=lambda: os.getenv('EDGE_MANUAL_INSTRUCTIONS', '付款后请将订单号告知管理员，由管理员核对实际到账。'))
     sandbox_secret: str = field(default_factory=lambda: os.getenv('EDGE_SANDBOX_SECRET', ''))

@@ -151,6 +151,7 @@ describe("平台订阅", () => {
     expect(Object.keys(creation!.body).sort()).toEqual([
       "channel",
       "idempotency_key",
+      "manual_method",
       "plan_id",
     ]);
     expect(screen.getByText("付款后告知管理员订单号")).toBeTruthy();

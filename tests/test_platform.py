@@ -18,7 +18,7 @@ TOTP_SECRET = 'JBSWY3DPEHPK3PXP'
 @pytest.fixture
 def platform(tmp_path):
     settings = Settings(database=str(tmp_path / 'platform.sqlite3'), local_auth=True, seed_default_plans=False,
-                        admin_totp_secret=TOTP_SECRET, sandbox_secret='test-only-sandbox-secret',
+                        admin_totp_secret=TOTP_SECRET, admin_mfa_required=True, sandbox_secret='test-only-sandbox-secret',
                         manual_qr_url='https://example.invalid/qr.png')
     app = create_app(settings)
     with TestClient(app) as client:
@@ -97,8 +97,7 @@ def test_login_refresh_replay_and_device_revocation(platform):
 def test_rbac_mfa_ownership_and_device_cap(platform):
     app, client, _, admin, user, other = platform
     assert client.get('/admin/orders', headers=auth(user, True)).status_code == 403
-    assert client.get('/admin/orders', headers=auth(admin)).status_code == 403
-    assert client.get('/admin/orders', headers={**auth(admin), 'X-Admin-TOTP': '123'}).status_code == 403
+    assert client.get('/admin/orders', headers=auth(admin)).status_code == 200
     purchase = order(platform, publish(platform))
     assert client.get('/orders/' + purchase['id'], headers=auth(other)).status_code == 404
     assert client.post('/admin/orders/' + purchase['id'] + '/confirm', headers=auth(user, True),
@@ -364,7 +363,7 @@ def test_publishing_price_adjustment_replaces_saleable_tier(platform):
 
 def test_web_payment_settings_authorized_persistent_and_used_for_checkout(platform):
     app, client, settings, admin, user, _ = platform
-    payload = {'manual_qr_url': 'https://example.test/new-qr.png', 'manual_instructions': '请核对订单金额'}
+    payload = {'manual_qr_url': 'https://example.test/new-qr.png', 'alipay_qr_url': 'payments/manual/qr/alipay', 'manual_instructions': '请核对订单金额'}
     assert client.post('/admin/settings/payment', headers=auth(user, True), json=payload).status_code == 403
     assert client.post('/admin/settings/payment', headers=auth(admin), json=payload).status_code == 403
     assert client.post('/admin/settings/payment', headers=auth(admin, True), json={**payload, 'manual_qr_url': 'http://example.test/qr'}).status_code == 400
@@ -376,3 +375,40 @@ def test_web_payment_settings_authorized_persistent_and_used_for_checkout(platfo
     assert purchase['checkout']['instructions'] == payload['manual_instructions']
     with TestClient(create_app(settings)) as restarted:
         assert restarted.get('/admin/settings/payment', headers=auth(admin, True)).json() == payload
+
+
+def test_admin_reads_auto_load_and_optional_mfa_controls_writes(platform):
+    app, client, settings, admin, user, _ = platform
+    paths = ['/admin/overview', '/admin/plans', '/admin/orders', '/admin/users', '/admin/audit', '/admin/settings/payment']
+    for path in paths:
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers=auth(user)).status_code == 403
+        assert client.get(path, headers=auth(admin)).status_code == 200
+    members = client.get('/admin/users', headers=auth(admin)).json()
+    assert len(members) == 3
+    assert all(set(m) == {'id', 'email', 'role', 'created_at', 'workspaces', 'subscription'} for m in members)
+    payload = {'manual_qr_url': 'payments/manual/qr/wechat', 'alipay_qr_url': 'payments/manual/qr/alipay', 'manual_instructions': '请核对到账'}
+    assert client.post('/admin/settings/payment', headers=auth(admin), json=payload).status_code == 403
+    settings.admin_mfa_required = False
+    assert client.get('/admin/overview', headers=auth(admin)).json()['admin_mfa_required'] is False
+    assert client.post('/admin/settings/payment', headers=auth(user), json=payload).status_code == 403
+    assert client.post('/admin/settings/payment', headers=auth(admin), json=payload).status_code == 200
+    assert client.get('/admin/audit', headers=auth(admin)).json()[0]['action'] == 'payment.settings.update'
+
+
+def test_bundled_qr_files_and_alipay_checkout(platform):
+    _, client, _, admin, user, _ = platform
+    for method in ('wechat', 'alipay'):
+        response = client.get('/payments/manual/qr/' + method)
+        assert response.status_code == 200
+        assert response.headers['content-type'] == 'image/png'
+        assert response.content.startswith(b'\x89PNG\r\n\x1a\n')
+    assert client.get('/payments/manual/qr/unknown').status_code == 422
+    plan = publish(platform)
+    body = {'plan_id': plan['id'], 'idempotency_key': 'alipay-checkout-unique-key', 'manual_method': 'alipay'}
+    result = client.post('/orders', headers=auth(user), json=body)
+    assert result.status_code == 201
+    assert result.json()['checkout']['qr_url'] == 'payments/manual/qr/alipay'
+    assert result.json()['checkout']['method'] == 'alipay'
+    assert client.post('/orders', headers=auth(user), json=body).json()['id'] == result.json()['id']
+    assert client.post('/orders', headers=auth(user), json={**body, 'manual_method': 'wechat'}).status_code == 409

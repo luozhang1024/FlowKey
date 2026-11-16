@@ -4,6 +4,13 @@ export interface PlatformTokens {
   expires_in: number;
 }
 
+export function paymentQrUrl(value: string) {
+  if (/^https:\/\//.test(value)) return value;
+  if (/^payments\/manual\/qr\/(wechat|alipay)$/.test(value))
+    return `${platform.baseUrl}/${value}`;
+  return "";
+}
+
 const sessionListeners = new Set<() => void>();
 function notifySession() {
   sessionListeners.forEach((listener) => listener());
