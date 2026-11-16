@@ -122,6 +122,7 @@ export function GatewayAdmin({
           <p className="gateway-admin-note">
             上游密钥与代理凭据加密保存在服务器。代理仅用于模型 API
             出口，配置后连接失败不会回退直连。销售单价单位：元 / 百万 Token。
+            同一工具可添加多个版本，显示名称会出现在前台的版本子菜单中。
           </p>
           <div className="ad-panel ad-table-wrap">
             <table>
@@ -348,6 +349,7 @@ export function GatewayAdmin({
                 显示名称
                 <input
                   required
+                  placeholder="前台版本名称，例如 6.1 sol、6 Astra"
                   value={editing.name}
                   onChange={(e) =>
                     setEditing({ ...editing, name: e.target.value })
@@ -386,6 +388,7 @@ export function GatewayAdmin({
                 上游模型名称
                 <input
                   required
+                  placeholder="填写上游 API 实际支持的模型 ID"
                   value={editing.model}
                   onChange={(e) =>
                     setEditing({ ...editing, model: e.target.value })

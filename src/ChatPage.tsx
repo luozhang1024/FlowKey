@@ -338,7 +338,6 @@ export function ChatPage({
                             >
                               <span>
                                 <b>{r.name}</b>
-                                <small>{r.model}</small>
                                 <small>
                                   输入 {yuan(r.input_rate)} · 输出{" "}
                                   {yuan(r.output_rate)} / 百万 Token

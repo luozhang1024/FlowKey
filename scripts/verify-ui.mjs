@@ -358,7 +358,7 @@ try {
         ? [
             {
               id: "demo-codex",
-              name: "Codex",
+              name: "6.1 sol",
               model: "code-model",
               tool: "codex",
               input_rate: 10000000,
@@ -367,7 +367,7 @@ try {
             },
             {
               id: "demo-codex-fast",
-              name: "Codex Fast",
+              name: "6 Astra",
               model: "code-model-fast",
               tool: "codex",
               input_rate: 2000000,
@@ -505,6 +505,15 @@ try {
   await expect(
     page.getByRole("dialog", { name: "工具和模型", exact: true }),
   ).toBeVisible();
+  await page.getByRole("menuitem", { name: /Codex/ }).hover();
+  await expect(
+    page.getByRole("menuitemradio", { name: /6\.1 sol/ }),
+  ).toBeVisible();
+  await page.getByRole("menuitemradio", { name: /6 Astra/ }).click();
+  await expect(
+    page.getByRole("button", { name: "选择工具和模型" }),
+  ).toContainText("6 Astra");
+  await page.getByRole("button", { name: "选择工具和模型" }).click();
   await page.getByRole("menuitem", { name: /Codex/ }).hover();
   await page.screenshot({
     path: resolve(output, "chat-cascade-models-v15.png"),
