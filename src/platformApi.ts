@@ -87,15 +87,18 @@ export class PlatformApi {
       await this.refreshing;
       response = await send();
     }
-    const value = await response.json();
+    const value = await response.json().catch(() => null);
     if (response.status === 401 && !path.startsWith("/auth/"))
       this.setTokens(null);
     if (!response.ok)
       throw new Error(
-        typeof value.detail === "string"
+        typeof value?.detail === "string"
           ? value.detail
-          : `请求失败 (${response.status})`,
+          : [502, 503, 504].includes(response.status)
+            ? "平台服务暂未就绪，请稍后重试。"
+            : `请求失败 (${response.status})`,
       );
+    if (value === null) throw new Error("平台返回了无效数据，请稍后重试。");
     return value as T;
   }
 }

@@ -186,7 +186,7 @@ export function PlatformAuth({
           <p className="platform-auth-footnote">
             {t(
               adminOnly
-                ? "仅管理员可进入，敏感操作需要动态验证码。"
+                ? "使用管理员账号登录，登录后自动加载平台数据。"
                 : "已有账号可直接登录；新用户请先完成注册。",
             )}
           </p>
