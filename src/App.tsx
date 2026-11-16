@@ -402,6 +402,13 @@ export function App() {
             </button>
             <span data-tauri-drag-region>REMOTE AI STUDIO</span>
           </div>
+          <button
+            className="studio-subscription-link"
+            onClick={() => setTab("subscription")}
+          >
+            <ActionIcon name="login" />
+            {t("我的订阅")}
+          </button>
           <label>
             <select
               aria-label={t("切换工作环境")}

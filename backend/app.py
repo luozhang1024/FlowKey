@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .config import Settings
 from .db import Database
+from .default_plans import seed_plans
 from .payments import ManualPayment, SandboxPayment, verify_sandbox
 from .security import digest, hash_password, now, uid, verify_password, verify_totp
 
@@ -162,6 +163,8 @@ def record_payment(db, order_id, channel, transaction_id, amount_cents, currency
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     database = Database(settings.database)
+    if settings.seed_default_plans:
+        seed_plans(database)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -555,6 +558,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post('/admin/plans/{plan_id}/publish')
     def publish(plan_id: str, body: Publication, user=Depends(admin)):
         with database.connect() as db:
+            plan = db.execute('SELECT * FROM plans WHERE id=?', (plan_id,)).fetchone()
+            if not plan:
+                raise HTTPException(404, '套餐不存在')
+            if body.published:
+                # A replacement version becomes the only saleable version of the same tier.
+                db.execute('UPDATE plans SET published=0 WHERE lower(name)=lower(?) AND id!=?', (plan['name'], plan_id))
             if not db.execute('UPDATE plans SET published=? WHERE id=?', (int(body.published), plan_id)).rowcount:
                 raise HTTPException(404, '套餐不存在')
             audit(db, user, 'plan.publish' if body.published else 'plan.disable', plan_id)

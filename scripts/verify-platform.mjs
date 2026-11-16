@@ -42,6 +42,7 @@ const env = {
   EDGE_MANUAL_QR_URL: "https://example.invalid/test-only.png",
   EDGE_ORIGINS: `http://127.0.0.1:${webPort}`,
   EDGE_SANDBOX_SECRET: "test-only-secret",
+  EDGE_SEED_DEFAULT_PLANS: "true",
 };
 execFileSync(
   "python",
@@ -112,26 +113,71 @@ try {
   for (const page of [user, admin])
     page.on("pageerror", (error) => errors.push(error.message));
   await admin.goto(`http://127.0.0.1:${webPort}/account.html`);
+  await admin.getByRole("tab", { name: "登录账号", exact: true }).click();
   await admin.getByLabel("邮箱", { exact: true }).fill("admin@example.test");
   await admin.getByLabel("密码（至少 12 位）").fill("test-password-1234");
-  await admin.getByRole("button", { name: "登录", exact: true }).click();
+  await admin
+    .getByRole("button", { name: "登录并进入工作台", exact: true })
+    .click();
+  for (const tier of ["Plus", "Pro", "Max"])
+    await expect(
+      admin.getByRole("button", { name: `订阅 ${tier}`, exact: true }),
+    ).toBeVisible();
   await admin.getByText("平台管理 · 试运行", { exact: true }).click();
   await admin.getByLabel("管理员动态验证码").fill(totp());
+  await admin.getByRole("button", { name: "读取管理数据" }).click();
+  // Adjust the default Plus price by publishing a new version. Old purchases retain snapshots.
+  await admin
+    .getByLabel("选择要调整的套餐", { exact: true })
+    .selectOption("default-plus-v1");
+  await admin.getByLabel("价格（分）", { exact: true }).fill("3900");
   await admin.getByRole("button", { name: "保存为草稿" }).click();
   await expect(
-    admin.getByText("Plus · ¥29.00 · 未发布", { exact: true }),
+    admin
+      .locator(".subscription-row")
+      .getByText("Plus · ¥39.00 · 未发布", { exact: true }),
   ).toBeVisible();
-  await admin.getByRole("button", { name: "发布", exact: true }).click();
+  await admin
+    .locator(".subscription-row")
+    .filter({ hasText: "Plus · ¥39.00 · 未发布" })
+    .getByRole("button", { name: "发布", exact: true })
+    .click();
   await expect(
-    admin.getByText("Plus · ¥29.00 · 已发布", { exact: true }),
+    admin
+      .locator(".subscription-row")
+      .getByText("Plus · ¥39.00 · 已发布", { exact: true }),
   ).toBeVisible();
 
   await user.goto(`http://127.0.0.1:${webPort}/account.html`);
-  await user.getByRole("button", { name: "创建试用账号" }).click();
+  await expect(
+    user.getByRole("heading", { name: "创建你的账号" }),
+  ).toBeVisible();
+  await expect(user.getByRole("heading", { name: "我的订阅" })).toHaveCount(0);
+  await user.screenshot({
+    path: join(output, "startup-register.png"),
+    fullPage: true,
+  });
   await user.getByLabel("邮箱", { exact: true }).fill("friend@example.test");
   await user.getByLabel("密码（至少 12 位）").fill("test-password-1234");
-  await user.getByRole("button", { name: "注册并登录" }).click();
-  await user.getByRole("button", { name: "购买 / 续费" }).click();
+  await user.getByLabel("确认密码").fill("test-password-1234");
+  await user.getByRole("button", { name: "注册账号", exact: true }).click();
+  await expect(
+    user.getByText("注册成功，请使用刚注册的账号登录。", { exact: true }),
+  ).toBeVisible();
+  await expect(user.getByRole("heading", { name: "我的订阅" })).toHaveCount(0);
+  await user.getByLabel("密码（至少 12 位）").fill("test-password-1234");
+  await user
+    .getByRole("button", { name: "登录并进入工作台", exact: true })
+    .click();
+  for (const tier of ["Plus", "Pro", "Max"])
+    await expect(
+      user.getByRole("button", { name: `订阅 ${tier}`, exact: true }),
+    ).toBeVisible();
+  await user.screenshot({
+    path: join(output, "three-subscription-tiers.png"),
+    fullPage: true,
+  });
+  await user.getByRole("button", { name: "订阅 Plus", exact: true }).click();
   await expect(user.getByRole("img", { name: "收款二维码" })).toBeVisible();
   const orderId = await user.locator(".subscription-order-id").textContent();
   await user.screenshot({
@@ -142,7 +188,7 @@ try {
   await admin.getByLabel("管理员动态验证码").fill(totp());
   await admin.getByRole("button", { name: "读取管理数据" }).click();
   await admin.getByLabel("收款交易流水号").fill("test-bank-reference");
-  await admin.getByLabel("核实到账金额（分）").fill("2900");
+  await admin.getByLabel("核实到账金额（分）").fill("3900");
   admin.on("dialog", (dialog) => dialog.accept());
   await admin.getByRole("button", { name: "确认收款并开通" }).click();
   await expect(
@@ -183,7 +229,7 @@ try {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
-        plan_id: catalog[0].id,
+        plan_id: catalog.find((p) => p.name === "Plus").id,
         channel: "sandbox",
         idempotency_key: "sandbox-e2e-order-key",
       }),
@@ -194,7 +240,7 @@ try {
     timestamp: Math.floor(Date.now() / 1000),
     order_id: sandboxOrder.id,
     transaction_id: "sandbox-e2e-tx",
-    amount_cents: 2900,
+    amount_cents: 3900,
     currency: "CNY",
     status: "success",
   });
@@ -227,7 +273,7 @@ try {
   // A full reload requires login, and the same installation reuses its device binding.
   await user.reload();
   await expect(
-    user.getByRole("button", { name: "登录", exact: true }),
+    user.getByRole("button", { name: "注册账号", exact: true }),
   ).toBeVisible();
   await user.setViewportSize({ width: 390, height: 844 });
   await user.screenshot({

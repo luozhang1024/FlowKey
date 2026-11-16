@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { SubscriptionPage } from "./SubscriptionPage";
+import { PlatformGate } from "./PlatformAuth";
 import {
   configurePlatform,
   platform,
@@ -66,7 +67,7 @@ describe("平台订阅", () => {
       let value: unknown;
       if (path === "/auth/config")
         value = { local_auth: true, oidc: false, channels: ["manual"] };
-      else if (path === "/auth/register") {
+      else if (path === "/auth/register" || path === "/auth/login") {
         signedIn = true;
         value = {
           access_token: "access",
@@ -109,19 +110,34 @@ describe("平台订阅", () => {
       else value = [];
       return new Response(JSON.stringify(value), { status: 200 });
     });
-    render(<SubscriptionPage />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "创建试用账号" }),
+    render(
+      <PlatformGate>
+        <SubscriptionPage />
+      </PlatformGate>,
     );
+    expect(screen.queryByRole("heading", { name: "我的订阅" })).toBeNull();
     fireEvent.change(screen.getByLabelText("邮箱"), {
       target: { value: "user@example.test" },
     });
     fireEvent.change(screen.getByLabelText("密码（至少 12 位）"), {
       target: { value: "test-password-1234" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "注册并登录" }));
+    fireEvent.change(screen.getByLabelText("确认密码"), {
+      target: { value: "test-password-1234" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "注册账号", exact: true }),
+    );
+    expect(
+      await screen.findByText("注册成功，请使用刚注册的账号登录。"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "我的订阅" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("密码（至少 12 位）"), {
+      target: { value: "test-password-1234" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "登录并进入工作台" }));
     expect(await screen.findByText("user@example.test")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "购买 / 续费" }));
+    fireEvent.click(screen.getByRole("button", { name: "订阅 Plus" }));
     expect(await screen.findByAltText("收款二维码")).toBeTruthy();
     const creation = calls.find((c) => c.path === "/orders" && c.body.plan_id);
     expect(Object.keys(creation!.body).sort()).toEqual([

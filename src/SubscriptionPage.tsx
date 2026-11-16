@@ -1,12 +1,8 @@
 import React, { useEffect, useState } from "react";
-import {
-  configurePlatform,
-  platform,
-  platformDeviceKey,
-  PlatformTokens,
-} from "./platformApi";
+import { configurePlatform, platform } from "./platformApi";
 import { t } from "./i18n";
 import "./subscription.css";
+import { PlatformAuth } from "./PlatformAuth";
 
 interface Plan {
   id: string;
@@ -70,6 +66,7 @@ const statusLabels: Record<string, string> = {
   refunded: "已退款",
   manual_review: "待人工对账",
 };
+const tierNames = ["Plus", "Pro", "Max"];
 
 export function SubscriptionPage({
   environment,
@@ -83,10 +80,6 @@ export function SubscriptionPage({
     oidc: boolean;
     channels: string[];
   } | null>(null);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [deviceName, setDeviceName] = useState("Edge Switch");
-  const [register, setRegister] = useState(false);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [summary, setSummary] = useState<Subscription | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -97,13 +90,6 @@ export function SubscriptionPage({
   const [channel, setChannel] = useState("manual");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [oidc, setOidc] = useState<{
-    ticket: string;
-    user_code: string;
-    verification_uri: string;
-    interval: number;
-  } | null>(null);
-
   async function load() {
     const [me, sub, purchases, bound, ledger, spaces, catalog] =
       await Promise.all([
@@ -121,7 +107,17 @@ export function SubscriptionPage({
     setDevices(bound);
     setEntries(ledger);
     setWorkspaces(spaces);
-    setPlans(catalog);
+    setPlans(
+      [...catalog].sort((a, b) => {
+        const rank = (p: Plan) => {
+          const i = tierNames.findIndex(
+            (n) => n.toLowerCase() === p.name.toLowerCase(),
+          );
+          return i < 0 ? 3 : i;
+        };
+        return rank(a) - rank(b);
+      }),
+    );
   }
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -151,38 +147,6 @@ export function SubscriptionPage({
       }
     });
   }, []);
-
-  useEffect(() => {
-    if (!oidc) return;
-    const api = platform;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const result = await api.request<
-          PlatformTokens & { pending?: boolean }
-        >("/auth/oidc/poll", "POST", { ticket: oidc.ticket });
-        if (cancelled || api !== platform) return;
-        if (result.pending) {
-          timer = setTimeout(poll, oidc.interval * 1000);
-          return;
-        }
-        api.setTokens(result);
-        setOidc(null);
-        await load();
-      } catch (e) {
-        if (!cancelled) {
-          setError(String(e));
-          setOidc(null);
-        }
-      }
-    };
-    timer = setTimeout(poll, oidc.interval * 1000);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [oidc]);
 
   useEffect(() => {
     if (
@@ -239,10 +203,8 @@ export function SubscriptionPage({
               setUser(null);
               setSummary(null);
               setConfig(null);
-              setOidc(null);
               setSelected(null);
               setOrders([]);
-              setPassword("");
               await readConfig();
             });
           }}
@@ -265,113 +227,7 @@ export function SubscriptionPage({
         </p>
       )}
       {!user ? (
-        <div className="subscription-panel">
-          <h2>{t("登录平台账号")}</h2>
-          <p>{t("平台账号用于订阅与权益，与 CLI 工具的官方账号分别管理。")}</p>
-          <label>
-            {t("设备名称")}
-            <input
-              value={deviceName}
-              maxLength={100}
-              onChange={(e) => setDeviceName(e.target.value)}
-            />
-          </label>
-          {config?.oidc && (
-            <button
-              disabled={busy || !!oidc || !deviceName}
-              onClick={() =>
-                void run(async () => {
-                  setOidc(
-                    await platform.request("/auth/oidc/start", "POST", {
-                      device_name: deviceName,
-                      device_key: platformDeviceKey(),
-                    }),
-                  );
-                })
-              }
-            >
-              {t("使用统一身份登录")}
-            </button>
-          )}
-          {oidc && (
-            <div role="status">
-              <p>
-                {t("请在浏览器打开授权地址，输入一次性代码：")}{" "}
-                <strong>{oidc.user_code}</strong>
-              </p>
-              <a href={oidc.verification_uri} target="_blank" rel="noreferrer">
-                {t("打开授权页面")}
-              </a>
-              <button
-                onClick={() =>
-                  void run(async () => {
-                    await navigator.clipboard.writeText(oidc.verification_uri);
-                  })
-                }
-              >
-                {t("复制授权地址")}
-              </button>
-              <button onClick={() => setOidc(null)}>{t("取消授权")}</button>
-            </div>
-          )}
-          {config?.local_auth && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run(async () => {
-                  const tokens = await platform.request<PlatformTokens>(
-                    register ? "/auth/register" : "/auth/login",
-                    "POST",
-                    {
-                      email,
-                      password,
-                      device_name: deviceName,
-                      device_key: platformDeviceKey(),
-                    },
-                  );
-                  platform.setTokens(tokens);
-                  setPassword("");
-                  setOidc(null);
-                  await load();
-                });
-              }}
-            >
-              <label>
-                {t("邮箱")}
-                <input
-                  type="email"
-                  autoComplete="username"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </label>
-              <label>
-                {t("密码（至少 12 位）")}
-                <input
-                  type="password"
-                  autoComplete={register ? "new-password" : "current-password"}
-                  required
-                  minLength={12}
-                  maxLength={256}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </label>
-              <div className="buttons">
-                <button className="primary" disabled={busy || !deviceName}>
-                  {t(register ? "注册并登录" : "登录")}
-                </button>
-                <button type="button" onClick={() => setRegister(!register)}>
-                  {t(register ? "已有账号，去登录" : "创建试用账号")}
-                </button>
-              </div>
-            </form>
-          )}
-          {config && !config.local_auth && !config.oidc && (
-            <p>{t("管理员尚未配置登录方式。")}</p>
-          )}
-        </div>
+        <PlatformAuth />
       ) : (
         <>
           <div className="subscription-panel subscription-heading">
@@ -450,7 +306,19 @@ export function SubscriptionPage({
             {!plans.length && <p>{t("暂无已发布套餐，请联系管理员。")}</p>}
             <div className="subscription-plans">
               {plans.map((plan) => (
-                <article key={plan.id}>
+                <article
+                  key={plan.id}
+                  className={`subscription-plan ${plan.name.toLowerCase() === "pro" ? "featured" : ""}`}
+                >
+                  {tierNames.findIndex(
+                    (n) => n.toLowerCase() === plan.name.toLowerCase(),
+                  ) >= 0 && (
+                    <span className="subscription-tier-label">
+                      {t(
+                        `套餐 ${tierNames.findIndex((n) => n.toLowerCase() === plan.name.toLowerCase()) + 1}`,
+                      )}
+                    </span>
+                  )}
                   <h3>{plan.name}</h3>
                   <strong>{money(plan.price_cents)}</strong>
                   <p>
@@ -464,6 +332,11 @@ export function SubscriptionPage({
                     </p>
                   )}
                   <button
+                    aria-label={
+                      t(plan.kind === "credits" ? "购买积分包" : "订阅") +
+                      " " +
+                      plan.name
+                    }
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
@@ -481,7 +354,9 @@ export function SubscriptionPage({
                       })
                     }
                   >
-                    {t(plan.kind === "credits" ? "购买积分包" : "购买 / 续费")}
+                    {t(plan.kind === "credits" ? "购买积分包" : "订阅") +
+                      " " +
+                      plan.name}
                   </button>
                 </article>
               ))}
@@ -760,6 +635,37 @@ function PlatformAdmin() {
         }}
       >
         <h3>{t("创建套餐版本")}</h3>
+        <p>
+          {t(
+            "选择已有套餐可修改价格和权益，保存并发布新版本后生效，历史订单保持原价。",
+          )}
+        </p>
+        <label>
+          {t("选择要调整的套餐")}
+          <select
+            aria-label={t("选择要调整的套餐")}
+            defaultValue=""
+            onChange={(e) => {
+              const plan = plans.find((p) => p.id === e.target.value);
+              if (!plan) return;
+              setName(plan.name);
+              setKind(plan.kind);
+              setPrice(plan.price_cents);
+              setCredits(plan.credits);
+              setDays(plan.duration_days);
+              setSpaces(plan.entitlements.workspaces);
+              setPrompts(plan.entitlements.prompt_groups);
+            }}
+          >
+            <option value="">{t("新建套餐")}</option>
+            {plans.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} · {money(p.price_cents)} ·{" "}
+                {t(p.published ? "已发布" : "未发布")}
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           {t("名称")}
           <input

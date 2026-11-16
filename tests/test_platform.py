@@ -17,7 +17,7 @@ TOTP_SECRET = 'JBSWY3DPEHPK3PXP'
 
 @pytest.fixture
 def platform(tmp_path):
-    settings = Settings(database=str(tmp_path / 'platform.sqlite3'), local_auth=True,
+    settings = Settings(database=str(tmp_path / 'platform.sqlite3'), local_auth=True, seed_default_plans=False,
                         admin_totp_secret=TOTP_SECRET, sandbox_secret='test-only-sandbox-secret',
                         manual_qr_url='https://example.invalid/qr.png')
     app = create_app(settings)
@@ -50,7 +50,7 @@ def publish(platform, kind='subscription', name='Plus', price=2900):
     })
     assert response.status_code == 201, response.text
     plan = response.json()
-    assert client.get('/plans').json() == [] or kind == 'credits' or name != 'Plus'
+    assert plan['id'] not in {p['id'] for p in client.get('/plans').json()}
     assert client.post(f"/admin/plans/{plan['id']}/publish", headers=headers, json={'published': True}).status_code == 200
     return plan
 
@@ -329,3 +329,34 @@ def test_sqlite_online_backup_and_reopen(platform, tmp_path):
     restored = create_app(Settings(database=str(destination)))
     with TestClient(restored) as restored_client:
         assert restored_client.get('/subscription', headers=auth(user)).json()['balance'] == 1000
+
+
+def test_default_tiers_can_be_purchased_and_are_not_reset(tmp_path):
+    settings = Settings(database=str(tmp_path / 'defaults.sqlite3'), local_auth=True,
+                        manual_qr_url='https://example.test/qr.png')
+    app = create_app(settings)
+    with TestClient(app) as client:
+        plans = client.get('/plans').json()
+        assert {p['name']: p['price_cents'] for p in plans} == {'Plus': 2900, 'Pro': 9900, 'Max': 29900}
+        assert [p['credits'] for p in plans] == [100000, 500000, 2000000]
+        assert [p['entitlements']['workspaces'] for p in plans] == [3, 10, 30]
+        for index, plan in enumerate(plans):
+            tokens = client.post('/auth/register', json={'email': f'tier{index}@example.test', 'password': 'test-password-1234'}).json()
+            result = client.post('/orders', headers=auth(tokens), json={'plan_id': plan['id'], 'idempotency_key': 'default-tier-order-key'})
+            assert result.status_code == 201
+            assert result.json()['snapshot']['price_cents'] == plan['price_cents']
+    with app.state.database.connect() as db:
+        db.execute("UPDATE plans SET published=0 WHERE name='Pro'")
+    with TestClient(create_app(settings)) as restarted:
+        assert {p['name'] for p in restarted.get('/plans').json()} == {'Plus', 'Max'}
+
+
+def test_publishing_price_adjustment_replaces_saleable_tier(platform):
+    app, client, _, admin, user, _ = platform
+    original = publish(platform)
+    purchase = order(platform, original)
+    replacement = publish(platform, name='Plus', price=3900)
+    assert [p['id'] for p in client.get('/plans').json()] == [replacement['id']]
+    assert client.get('/orders/' + purchase['id'], headers=auth(user)).json()['snapshot']['price_cents'] == 2900
+    confirm(platform, purchase)
+    assert client.get('/subscription', headers=auth(user)).json()['balance'] == 1000

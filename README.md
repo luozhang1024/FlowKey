@@ -16,6 +16,8 @@ Copyright © 2026 luozhang（GitHub：luozhang1024）。项目原创企业代码
 
 阶段 A 已新增独立账号/订单/权益 Backend 和「我的订阅」页面，启动与 LPB3568 部署见 [平台服务说明](docs/platform-stage-a.md)。初期采用收款码人工核对，并提供自动支付回调沙箱；真实自动收款渠道与阶段 B 模型 Gateway 尚未完成。独立网页入口为 `/account.html`。
 
+alpha.12 启动时先注册、再登录进入工作台；首页可直接进入「我的订阅」。后台首次启动默认发布 Plus（¥29 / 30 天）、Pro（¥99 / 30 天）、Max（¥299 / 30 天），价格和权益可在管理界面调整。
+
 ```powershell
 npm ci
 npm test

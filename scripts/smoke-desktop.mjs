@@ -5,6 +5,10 @@ import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { once } from "node:events";
 import { chromium, expect } from "@playwright/test";
+import {
+  startSmokePlatform,
+  signIntoSmokePlatform,
+} from "./platform-smoke-login.mjs";
 
 if (process.platform !== "win32")
   throw new Error("Desktop smoke test requires Windows and WebView2");
@@ -99,6 +103,7 @@ const env = {
   WEBVIEW2_USER_DATA_FOLDER: join(output, "webview"),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
 };
+const accountService = await startSmokePlatform(output);
 const child = spawn(exe, [], {
   env,
   windowsHide: true,
@@ -143,6 +148,7 @@ try {
   if (!page) throw new Error("No Tauri page");
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  await signIntoSmokePlatform(page, accountService.url, output);
   const ipc = (command, args = {}) =>
     page.evaluate(
       ({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args),
@@ -1320,6 +1326,7 @@ try {
         version: expectedVersion,
         checks: [
           "native startup",
+          "registration then explicit login before workspace; Plus/Pro/Max subscription plans",
           "bundled logo and restored navigation/action icons",
           "all page images decode and compact layout has no horizontal overflow",
           "vinyl pause/resume and system reduced-motion preference",
@@ -1342,6 +1349,7 @@ try {
   console.log(`Desktop smoke passed; isolated data and screenshots: ${output}`);
 } finally {
   await browser?.close().catch(() => {});
+  await accountService.close();
   if (child.exitCode === null) {
     child.kill();
     await Promise.race([

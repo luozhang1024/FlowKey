@@ -1,3 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-createRoot(document.getElementById("root")!).render(<App />);
+import { PlatformGate } from "./PlatformAuth";
+createRoot(document.getElementById("root")!).render(
+  <PlatformGate desktop>
+    <App />
+  </PlatformGate>,
+);

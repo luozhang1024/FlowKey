@@ -348,6 +348,42 @@ try {
     };
   });
   await page.goto(server.resolvedUrls.local[0]);
+  // This suite already mocks desktop IPC; isolate account API calls here as well.
+  await page.route("http://127.0.0.1:8090/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const value =
+      path === "/auth/config"
+        ? { local_auth: true, oidc: false, channels: ["manual"] }
+        : path === "/auth/login"
+          ? {
+              access_token: "ui-fixture",
+              refresh_token: "ui-fixture-refresh",
+              expires_in: 900,
+            }
+          : {
+              id: "ui-user",
+              email: "ui@example.test",
+              role: "member",
+              device_id: "ui-device",
+            };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "*",
+      },
+      body: JSON.stringify(value),
+    });
+  });
+  await page.getByRole("tab", { name: "登录账号", exact: true }).click();
+  await page.getByLabel("邮箱", { exact: true }).fill("ui@example.test");
+  await page
+    .getByLabel("密码（至少 12 位）", { exact: true })
+    .fill("ui-fixture-password");
+  await page
+    .getByRole("button", { name: "登录并进入工作台", exact: true })
+    .click();
   await expect(
     page.getByRole("button", { name: "配置工作环境" }),
   ).toBeVisible();

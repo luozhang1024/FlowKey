@@ -4,15 +4,33 @@ export interface PlatformTokens {
   expires_in: number;
 }
 
+const sessionListeners = new Set<() => void>();
+function notifySession() {
+  sessionListeners.forEach((listener) => listener());
+}
+export function subscribePlatformSession(listener: () => void) {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+export function platformSignedIn() {
+  return platform.hasSession();
+}
+
 export class PlatformApi {
   private tokens: PlatformTokens | null = null;
   private refreshing: Promise<void> | null = null;
   private generation = 0;
   constructor(readonly baseUrl: string) {}
+  hasSession() {
+    return this.tokens !== null;
+  }
 
   setTokens(tokens: PlatformTokens | null) {
     this.tokens = tokens;
     this.generation++;
+    notifySession();
   }
 
   async request<T>(
@@ -52,7 +70,7 @@ export class PlatformApi {
             if (generation === this.generation) this.tokens = tokens;
           })
           .catch((error) => {
-            if (generation === this.generation) this.tokens = null;
+            if (generation === this.generation) this.setTokens(null);
             throw error;
           })
           .finally(() => {
@@ -63,6 +81,8 @@ export class PlatformApi {
       response = await send();
     }
     const value = await response.json();
+    if (response.status === 401 && !path.startsWith("/auth/"))
+      this.setTokens(null);
     if (!response.ok)
       throw new Error(
         typeof value.detail === "string"
@@ -110,6 +130,7 @@ export function configurePlatform(url: string) {
   const base = platformUrl(url);
   platform.setTokens(null);
   platform = new PlatformApi(base);
+  notifySession();
   try {
     window.localStorage.setItem("edge-platform-url", base);
   } catch {

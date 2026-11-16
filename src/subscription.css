@@ -108,6 +108,32 @@
   color: #c53d3d;
   overflow-wrap: anywhere;
 }
+.studio-subscription-link {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.subscription-tier-label {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 1px;
+  margin-bottom: 6px;
+}
+.subscription-plan h3 {
+  margin: 8px 0 18px;
+  font-size: 25px;
+}
+.subscription-plan > strong {
+  font-size: 30px;
+}
+.subscription-plan.featured {
+  border-color: #7972e8;
+  background: #7777dd08;
+}
+.subscription-plan button {
+  width: 100%;
+  margin-top: 14px;
+}
 :root[data-theme="dark"] .subscription-page {
   --surface: #2b3435;
 }

@@ -33,6 +33,7 @@ jobs:
           workspaces: src-tauri
           save-if: 'true'
       - run: npm ci
+      - run: python -m pip install -r backend/requirements.txt
       - run: npm test
       - run: npm run test:ui
       - run: npm run build

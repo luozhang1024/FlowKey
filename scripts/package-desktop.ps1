@@ -30,7 +30,7 @@ try {
     Copy-Item -LiteralPath 'docs/licenses/AGPL-3.0-community.txt', 'docs/licenses/cc-switch-MIT.txt', 'docs/licenses/zstd-BSD-3-Clause.txt', 'image/tools/LICENSE-vscode-icons.txt' -Destination $licenseDocs -Force
     $portableDocs = Join-Path $portable 'docs'
     New-Item -ItemType Directory -Force $portableDocs | Out-Null
-    Copy-Item -LiteralPath 'docs/tauri-migration.md', 'docs/model-services.md', 'docs/model-routing.md', 'docs/skills.md' -Destination $portableDocs -Force
+    Copy-Item -LiteralPath 'docs/tauri-migration.md', 'docs/model-services.md', 'docs/model-routing.md', 'docs/skills.md', 'docs/platform-stage-a.md' -Destination $portableDocs -Force
     $standalone = Join-Path $output 'EdgeSwitchEnterprise.exe'
     try {
         Copy-Item -LiteralPath 'src-tauri/target/release/edge-switch-enterprise.exe' -Destination $standalone -Force
