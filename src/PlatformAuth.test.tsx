@@ -81,7 +81,7 @@ describe("启动账号入口", () => {
       target: { value: "different-123456" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "注册账号", exact: true }),
+      screen.getByRole("button", { name: "注册账号" }),
     );
     expect(await screen.findByText("两次输入的密码不一致。")).toBeTruthy();
     expect(

@@ -126,7 +126,7 @@ describe("平台订阅", () => {
       target: { value: "test-password-1234" },
     });
     fireEvent.click(
-      screen.getByRole("button", { name: "注册账号", exact: true }),
+      screen.getByRole("button", { name: "注册账号" }),
     );
     expect(
       await screen.findByText("注册成功，请使用刚注册的账号登录。"),
