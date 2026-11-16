@@ -1,0 +1,130 @@
+export interface PlatformTokens {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+}
+
+export class PlatformApi {
+  private tokens: PlatformTokens | null = null;
+  private refreshing: Promise<void> | null = null;
+  private generation = 0;
+  constructor(readonly baseUrl: string) {}
+
+  setTokens(tokens: PlatformTokens | null) {
+    this.tokens = tokens;
+    this.generation++;
+  }
+
+  async request<T>(
+    path: string,
+    method = "GET",
+    body?: unknown,
+    totp?: string,
+  ): Promise<T> {
+    const send = () =>
+      fetch(this.baseUrl + path, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          ...(this.tokens
+            ? { Authorization: `Bearer ${this.tokens.access_token}` }
+            : {}),
+          ...(totp ? { "X-Admin-TOTP": totp } : {}),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(15000),
+        credentials: "omit",
+        redirect: "error",
+      });
+    const sentAccess = this.tokens?.access_token;
+    let response = await send();
+    if (response.status === 401 && this.tokens && !path.startsWith("/auth/")) {
+      if (sentAccess === this.tokens.access_token && !this.refreshing) {
+        const generation = this.generation;
+        this.refreshing = this.request<PlatformTokens>(
+          "/auth/refresh",
+          "POST",
+          {
+            refresh_token: this.tokens.refresh_token,
+          },
+        )
+          .then((tokens) => {
+            if (generation === this.generation) this.tokens = tokens;
+          })
+          .catch((error) => {
+            if (generation === this.generation) this.tokens = null;
+            throw error;
+          })
+          .finally(() => {
+            this.refreshing = null;
+          });
+      }
+      await this.refreshing;
+      response = await send();
+    }
+    const value = await response.json();
+    if (!response.ok)
+      throw new Error(
+        typeof value.detail === "string"
+          ? value.detail
+          : `请求失败 (${response.status})`,
+      );
+    return value as T;
+  }
+}
+
+export function platformUrl(value: string): string {
+  const url = new URL(value);
+  if (
+    (url.protocol !== "https:" &&
+      !(
+        url.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+      )) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      "平台地址须使用 HTTPS；本机调试可使用 HTTP。请勿包含账号、查询参数或片段。",
+    );
+  }
+  return url.href.replace(/\/$/, "");
+}
+
+// Tokens live only in memory. Only the public service URL and a non-secret device key persist.
+function initialUrl() {
+  try {
+    return platformUrl(
+      window.localStorage.getItem("edge-platform-url") ||
+        import.meta.env.VITE_PLATFORM_API_URL ||
+        "http://127.0.0.1:8090",
+    );
+  } catch {
+    return "http://127.0.0.1:8090";
+  }
+}
+export let platform = new PlatformApi(initialUrl());
+export function configurePlatform(url: string) {
+  const base = platformUrl(url);
+  platform.setTokens(null);
+  platform = new PlatformApi(base);
+  try {
+    window.localStorage.setItem("edge-platform-url", base);
+  } catch {
+    /* Storage may be disabled; the URL still applies to this session. */
+  }
+}
+
+export function platformDeviceKey(): string {
+  try {
+    const key =
+      window.localStorage.getItem("edge-platform-device") ||
+      crypto.randomUUID();
+    window.localStorage.setItem("edge-platform-device", key);
+    return key;
+  } catch {
+    return "";
+  }
+}

@@ -16,5 +16,11 @@ export default defineConfig({
       ],
     },
   },
-  build: { outDir: "dist/web", target: "es2022" },
+  build: {
+    outDir: "dist/web",
+    target: "es2022",
+    rollupOptions: {
+      input: { desktop: "index.html", account: "account.html" },
+    },
+  },
 });

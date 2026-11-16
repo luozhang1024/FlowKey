@@ -43,12 +43,19 @@ import { ToolInstallation } from "./ToolInstallation";
 import { PromptGroups } from "./PromptGroups";
 import { SkillsPage } from "./SkillsPage";
 import { SessionCenter } from "./SessionCenter";
+import { SubscriptionPage } from "./SubscriptionPage";
 import { ActionIcon } from "./ActionIcon";
 import { tools } from "./catalog";
 import { ToolId } from "./types";
 import { ordered, moveItem } from "./listOrder";
 
 const navigation = [
+  {
+    id: "subscription",
+    label: "我的订阅",
+    icon: "",
+    description: "管理平台账号、套餐与 API 积分。",
+  },
   {
     id: "connect",
     label: "工作环境",
@@ -469,22 +476,25 @@ export function App() {
                     aria-current={tab === id ? "page" : undefined}
                     onClick={() => setTab(id)}
                   >
-                    {id === "auth" ||
+                    {id === "subscription" ||
+                    id === "auth" ||
                     id === "usage" ||
                     id === "sessions" ||
                     id === "prompts" ||
                     id === "skills" ? (
                       <ActionIcon
                         name={
-                          id === "skills"
-                            ? "skills"
-                            : id === "prompts"
-                              ? "prompts"
-                              : id === "auth"
-                                ? "authorization"
-                                : id === "sessions"
-                                  ? "logs"
-                                  : "usage"
+                          id === "subscription"
+                            ? "login"
+                            : id === "skills"
+                              ? "skills"
+                              : id === "prompts"
+                                ? "prompts"
+                                : id === "auth"
+                                  ? "authorization"
+                                  : id === "sessions"
+                                    ? "logs"
+                                    : "usage"
                         }
                       />
                     ) : (
@@ -561,6 +571,15 @@ export function App() {
                     </section>
                   )}
                 </>
+              )}
+              {tab === "subscription" && (
+                <SubscriptionPage
+                  environment={{
+                    id: current.id,
+                    name: current.name,
+                    kind: current.kind || "ssh",
+                  }}
+                />
               )}
               {tab === "skills" && (
                 <SkillsPage

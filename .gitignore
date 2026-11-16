@@ -11,4 +11,8 @@ node_modules/
 src-tauri/target/
 .pytest_cache/
 *.tsbuildinfo
+backend/data/
+.env
+.env.*
+!.env.example
 src-tauri/gen/

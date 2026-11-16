@@ -2,6 +2,8 @@
 
 企业版商业许可仅覆盖许可方有权商业授权的代码，不替代第三方许可证。
 
+- 阶段 A 独立后端新增 FastAPI、Uvicorn、HTTPX、PyJWT（MIT）及 PyJWT 的 cryptography 依赖（Apache-2.0 / BSD-3-Clause 双许可）等，版本约束见 `backend/requirements.txt`。服务端独立部署，不随桌面安装包捆绑；实际服务端交付仍需保留已安装组件的许可证与声明。账号、支付及权益服务为本仓库新增实现，未移植 New API 或社区版后续贡献。
+
 - 供应商图标来自 LobeHub Icons，采用 MIT License；完整文本见 [image/providers/LICENSE](image/providers/LICENSE)，安装包及便携包保留 `LobeHub-Icons-LICENSE.txt`。
 - React、Tauri、Rust/JavaScript/Python 依赖及其传递依赖遵循各自许可证。锁文件记录版本，不代表完整的分发许可清单；正式交付前须对实际捆绑组件生成并复核许可证清单，补齐所需文本和声明。
 - Codex CLI、Claude Code、Gemini CLI、OpenCode、VS Code、WebView2 等上游工具、服务和商标属于各自权利人，其许可和服务条款独立适用。本软件的商业授权不代表上游工具的转售、商标或模型 API 授权。
