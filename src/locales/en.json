@@ -776,5 +776,7 @@
   "订阅": "Subscribe to",
   "选择要调整的套餐": "Choose a plan to edit",
   "新建套餐": "New plan",
-  "选择已有套餐可修改价格和权益，保存并发布新版本后生效，历史订单保持原价。": "Select a plan to adjust its price and entitlements. Publish the new version to apply changes; historical orders keep their original prices."
+  "选择已有套餐可修改价格和权益，保存并发布新版本后生效，历史订单保持原价。": "Select a plan to adjust its price and entitlements. Publish the new version to apply changes; historical orders keep their original prices.",
+  "正在加载订阅信息…": "Loading subscription…",
+  "订阅信息暂未加载，请重试。": "Subscription information has not loaded. Please retry."
 }

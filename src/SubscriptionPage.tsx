@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { configurePlatform, platform } from "./platformApi";
 import { t } from "./i18n";
 import "./subscription.css";
-import { PlatformAuth } from "./PlatformAuth";
 
 interface Plan {
   id: string;
@@ -139,12 +138,7 @@ export function SubscriptionPage({
   useEffect(() => {
     void run(async () => {
       await readConfig();
-      // A session survives navigation, but closing/reloading the application requires login.
-      try {
-        await load();
-      } catch {
-        /* logged out */
-      }
+      await load();
     });
   }, []);
 
@@ -227,7 +221,10 @@ export function SubscriptionPage({
         </p>
       )}
       {!user ? (
-        <PlatformAuth />
+        <div className="subscription-panel" role="status">
+          <p>{t(busy ? "正在加载订阅信息…" : "订阅信息暂未加载，请重试。")}</p>
+          {!busy && <button onClick={() => void run(load)}>{t("重试")}</button>}
+        </div>
       ) : (
         <>
           <div className="subscription-panel subscription-heading">
@@ -563,6 +560,9 @@ function PlatformAdmin() {
   const [days, setDays] = useState(30);
   const [spaces, setSpaces] = useState(3);
   const [prompts, setPrompts] = useState(10);
+  const [baseEntitlements, setBaseEntitlements] = useState<
+    Plan["entitlements"]
+  >({ workspaces: 3, prompt_groups: 10, tools: ["codex"] });
   const [kind, setKind] = useState("subscription");
   const [transaction, setTransaction] = useState("");
   const [amount, setAmount] = useState(0);
@@ -623,9 +623,9 @@ function PlatformAdmin() {
                 credits,
                 duration_days: days,
                 entitlements: {
+                  ...baseEntitlements,
                   workspaces: spaces,
                   prompt_groups: prompts,
-                  tools: ["codex"],
                 },
               },
               totp,
@@ -655,6 +655,7 @@ function PlatformAdmin() {
               setDays(plan.duration_days);
               setSpaces(plan.entitlements.workspaces);
               setPrompts(plan.entitlements.prompt_groups);
+              setBaseEntitlements(plan.entitlements);
             }}
           >
             <option value="">{t("新建套餐")}</option>

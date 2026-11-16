@@ -55,6 +55,16 @@ afterEach(() => {
 });
 
 describe("平台订阅", () => {
+  it("订阅信息加载失败时不在我的订阅内显示注册或登录表单", async () => {
+    vi.mocked(fetch).mockRejectedValue(new Error("订阅服务暂不可用"));
+    render(<SubscriptionPage />);
+    expect(await screen.findByText("订阅信息暂未加载，请重试。")).toBeTruthy();
+    expect(screen.queryByLabelText("邮箱")).toBeNull();
+    expect(screen.queryByLabelText("密码（至少 12 位）")).toBeNull();
+    expect(screen.queryByRole("button", { name: "注册账号" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "登录账号" })).toBeNull();
+  });
+
   it("注册登录后创建订单，由查询到的服务端状态刷新权益", async () => {
     let signedIn = false;
     let paid = false;
@@ -125,9 +135,7 @@ describe("平台订阅", () => {
     fireEvent.change(screen.getByLabelText("确认密码"), {
       target: { value: "test-password-1234" },
     });
-    fireEvent.click(
-      screen.getByRole("button", { name: "注册账号" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "注册账号" }));
     expect(
       await screen.findByText("注册成功，请使用刚注册的账号登录。"),
     ).toBeTruthy();
