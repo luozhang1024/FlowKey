@@ -117,6 +117,10 @@ manual_review → 管理员核实并重试发放 → paid_pending_grant → paid
 
 ## LPB3568 / Linux 部署
 
+仓库提供 [服务安装脚本](../scripts/install-platform-service.sh)：在 `/opt/edge-switch` 上传 `backend/` 并准备好 `.venv` 后，以 root 运行。脚本创建独立服务用户、私有环境文件和数据库，初始化默认套餐，启用 systemd 服务。重复运行会保留已有配置、账号和套餐设置。初始管理员邮箱、随机密码和认证器种子仅写入服务器 `/etc/edge-switch/initial-admin.txt`（root 可读），不进入日志或源码；可由管理员通过 SSH 安全读取并保存。
+
+局域网试运行可保持后台只监听 `127.0.0.1:8090`。Windows 双击仓库根目录 `Connect-Board-Backend.cmd` 建立 SSH 本地转发，或运行 `powershell -File scripts/connect-board-platform.ps1 -HostName <板卡地址> -UserName <SSH用户> -LocalPort 8091`。在软件启动页的「平台连接设置」将 API 地址改为 `http://127.0.0.1:8091`，此时实际访问的是板卡服务。隧道依赖 SSH 密钥和板卡网络，电脑重启后重新运行连接脚本；板卡后台由 systemd 独立运行，关闭 MobaXterm 不会停止服务。该连接方式供本机试用，多用户公开访问需另外部署 HTTPS 域名入口。
+
 1. 在 `/opt/edge-switch` 安装代码和 Python 3.12+ 虚拟环境，安装 `backend/requirements.txt`。此后端不依赖桌面/Tauri，也不需要 GPU。
 2. 创建独立系统用户 `edge-switch`，将私有环境文件放在 `/etc/edge-switch/platform.env`（权限 `0600`），参考 [环境配置样例](../backend/.env.example)。`EDGE_DATABASE=/var/lib/edge-switch/platform.sqlite3`。所有真实凭据都由服务器注入，不在网页、桌面包或源码里。
 3. 安装 [systemd 单元](../backend/edge-switch.service)。服务只监听环回，通过 HTTPS 反向代理或安全隧道发布 API。`--no-proxy-headers` 可防止客户端伪造来源 IP；如确需按用户 IP 限流，部署时仅信任固定的反向代理 IP，再启用代理头。默认限流桶按直连 IP 计算，共享反代入口会共用额度，应按试运行规模调整。

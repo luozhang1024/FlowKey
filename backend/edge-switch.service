@@ -13,6 +13,7 @@ ExecStart=/opt/edge-switch/.venv/bin/python -m uvicorn backend.app:app --host 12
 Restart=on-failure
 RestartSec=5
 StateDirectory=edge-switch
+StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
