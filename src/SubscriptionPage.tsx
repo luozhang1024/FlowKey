@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { configurePlatform, platform, paymentQrUrl } from "./platformApi";
 import { t } from "./i18n";
+import { invoke } from "@tauri-apps/api/core";
 import "./subscription.css";
 
 interface Plan {
@@ -20,7 +21,12 @@ interface Order {
   channel: string;
   expires_at: number;
   snapshot: Plan;
-  checkout: { qr_url: string; instructions: string; automatic: boolean } | null;
+  checkout: {
+    qr_url: string;
+    instructions: string;
+    automatic: boolean;
+    intent?: string;
+  } | null;
 }
 interface User {
   id: string;
@@ -30,12 +36,13 @@ interface User {
 }
 interface Subscription {
   subscription: {
+    plan_id?: string;
     name: string;
     expires_at: number;
     entitlements: Plan["entitlements"];
   } | null;
   balance: number;
-  usage: { workspaces: number };
+  usage: { workspaces: number; prompt_groups?: number };
 }
 interface Device {
   id: string;
@@ -102,7 +109,13 @@ export function SubscriptionPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [catalogError, setCatalogError] = useState("");
+  const [localUsage, setLocalUsage] = useState<{
+    workspaces: number;
+    prompt_groups: number;
+  } | null>(null);
   async function load() {
+    if ("__TAURI_INTERNALS__" in window)
+      setLocalUsage(await invoke("local_resource_usage"));
     const [me, sub, purchases, bound, ledger, spaces, catalog] =
       await Promise.all([
         platform.request<User>("/me"),
@@ -139,6 +152,24 @@ export function SubscriptionPage({
     setConfig(result);
     setChannel(result.channels[0]);
     setManualMethod(result.manual_methods?.[0] || "wechat");
+  }
+  async function purchasePlan(
+    plan: Plan,
+    intent: "purchase" | "renewal" = "purchase",
+  ) {
+    const catalog = await platform.request<Plan[]>("/plans");
+    setPlans(sortedPlans(catalog));
+    if (!catalog.some((current) => current.id === plan.id))
+      throw new Error("套餐价格或权益已更新，请确认最新套餐后重新下单。");
+    const order = await platform.request<Order>("/orders", "POST", {
+      plan_id: plan.id,
+      channel,
+      manual_method: manualMethod,
+      idempotency_key: crypto.randomUUID(),
+      intent,
+    });
+    setSelected(order);
+    await load();
   }
   useEffect(() => {
     void run(async () => {
@@ -302,22 +333,65 @@ export function SubscriptionPage({
               <span>{t("积分按有效期独立记录")}</span>
             </div>
             <div>
-              <small>{t("已登记工作环境")}</small>
+              <small>{t("工作环境用量")}</small>
               <strong>
-                {summary?.usage.workspaces || 0} /{" "}
-                {summary?.subscription?.entitlements.workspaces || 0}
+                {Math.max(
+                  localUsage?.workspaces || 0,
+                  summary?.usage.workspaces || 0,
+                )}{" "}
+                / {summary?.subscription?.entitlements.workspaces || 0}
               </strong>
-              <span>{t("不包含服务器租赁")}</span>
+              <span>{t("含默认 Windows 环境，超限保留数据但禁止新增")}</span>
             </div>
           </div>
           {summary?.subscription && (
             <p>
-              {t("提示词组上限")}：
-              {summary.subscription.entitlements.prompt_groups} ·{" "}
+              {t("提示词组用量")}：
+              {Math.max(
+                localUsage?.prompt_groups || 0,
+                summary.usage.prompt_groups || 0,
+              )}{" "}
+              / {summary.subscription.entitlements.prompt_groups} ·{" "}
               {t("可用工具")}：
               {summary.subscription.entitlements.tools.join(", ")} ·{" "}
               {t("固定周期购买，到期手动续费")}
             </p>
+          )}
+          {summary?.subscription && (
+            <div className="subscription-panel">
+              <strong>已订阅 {summary.subscription.name}</strong>
+              <p>
+                有效期内不能重复订阅。续费将延长有效期并增加本次积分，不增加环境或提示词组上限。
+              </p>
+              <button
+                disabled={
+                  busy ||
+                  !plans.some(
+                    (plan) => plan.id === summary.subscription?.plan_id,
+                  )
+                }
+                onClick={() =>
+                  void run(async () => {
+                    const plan = plans.find(
+                      (plan) => plan.id === summary.subscription?.plan_id,
+                    );
+                    if (!plan)
+                      throw new Error(
+                        "当前套餐版本已下架，请联系管理员处理续费",
+                      );
+                    if (
+                      !window.confirm(
+                        `确认续费 ${plan.name}，支付 ${money(plan.price_cents)}，有效期延长 ${plan.duration_days} 天？环境和提示词组上限保持不变。`,
+                      )
+                    )
+                      return;
+                    await purchasePlan(plan, "renewal");
+                  })
+                }
+              >
+                续费当前套餐
+              </button>
+            </div>
           )}
           <div className="subscription-panel">
             <h2>{t("购买套餐 / 积分包")}</h2>
@@ -395,34 +469,24 @@ export function SubscriptionPage({
                       " " +
                       plan.name
                     }
-                    disabled={busy}
+                    disabled={
+                      busy ||
+                      (plan.kind === "subscription" && !!summary?.subscription)
+                    }
                     onClick={() =>
                       void run(async () => {
-                        const catalog =
-                          await platform.request<Plan[]>("/plans");
-                        setPlans(sortedPlans(catalog));
-                        if (!catalog.some((current) => current.id === plan.id))
-                          throw new Error(
-                            "套餐价格或权益已更新，请确认最新套餐后重新下单。",
-                          );
-                        const order = await platform.request<Order>(
-                          "/orders",
-                          "POST",
-                          {
-                            plan_id: plan.id,
-                            channel,
-                            manual_method: manualMethod,
-                            idempotency_key: crypto.randomUUID(),
-                          },
-                        );
-                        setSelected(order);
-                        await load();
+                        await purchasePlan(plan);
                       })
                     }
                   >
-                    {t(plan.kind === "credits" ? "购买积分包" : "订阅") +
-                      " " +
-                      plan.name}
+                    {plan.kind === "subscription" && summary?.subscription
+                      ? summary.subscription.name.toLowerCase() ===
+                        plan.name.toLowerCase()
+                        ? "已订阅"
+                        : "当前套餐到期后可订阅"
+                      : t(plan.kind === "credits" ? "购买积分包" : "订阅") +
+                        " " +
+                        plan.name}
                   </button>
                 </article>
               ))}
@@ -431,6 +495,9 @@ export function SubscriptionPage({
           {selected && (
             <div className="subscription-panel" aria-label={t("订单详情")}>
               <h2>{t("订单详情")}</h2>
+              {selected.checkout?.intent === "renewal" && (
+                <p>续费订单：延长当前套餐有效期，资源数量上限保持不变。</p>
+              )}
               <p className="subscription-order-id">{selected.id}</p>
               <p>
                 {selected.snapshot.name} ·{" "}
@@ -519,7 +586,8 @@ export function SubscriptionPage({
           <div className="subscription-panel">
             <h2>{t("平台工作环境")}</h2>
             <p>{t("仅登记环境名称与类型，不上传 SSH 地址、凭据或私钥。")}</p>
-            {environment && (
+            <p>{t("桌面环境在创建时自动登记并校验套餐上限。")}</p>
+            {environment && !("__TAURI_INTERNALS__" in window) && (
               <button
                 disabled={busy}
                 onClick={() =>
@@ -540,20 +608,22 @@ export function SubscriptionPage({
                 <span>
                   {w.name} · {w.kind}
                 </span>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await platform.request(
-                        `/workspaces/${encodeURIComponent(w.id)}`,
-                        "DELETE",
-                      );
-                      await load();
-                    })
-                  }
-                >
-                  {t("取消登记")}
-                </button>
+                {!("__TAURI_INTERNALS__" in window) && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await platform.request(
+                          `/workspaces/${encodeURIComponent(w.id)}`,
+                          "DELETE",
+                        );
+                        await load();
+                      })
+                    }
+                  >
+                    {t("取消登记")}
+                  </button>
+                )}
               </div>
             ))}
           </div>

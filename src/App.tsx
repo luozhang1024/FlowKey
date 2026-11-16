@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import logo from "../image/EdgeAI.png";
+import { platform } from "./platformApi";
 import environmentIcon from "../image/配置环境.png";
 import modelIcon from "../image/chatgpt-ui.png";
 import proxyIcon from "../image/Flclash.png";
@@ -231,7 +232,13 @@ export function App() {
     try {
       if (name === "start_task" && !inlineAuth)
         setFeedback({ title: "正在提交任务…" });
-      const result = await invoke<Task | null>(name, args);
+      const auth = ["save_profile", "delete_profile"].includes(name)
+        ? await platform.nativeAuthorization()
+        : undefined;
+      const result = await invoke<Task | null>(name, {
+        ...args,
+        ...(auth ? { platformAuth: auth } : {}),
+      });
       if (name === "start_task" && !inlineAuth)
         setFeedback({ id: result?.id, title: result?.label || "任务进度" });
       setMessage("操作已提交");

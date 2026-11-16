@@ -5,6 +5,7 @@ import { tools } from "./catalog";
 import { t } from "./i18n";
 import { ActionIcon } from "./ActionIcon";
 import { ToolId } from "./types";
+import { platform } from "./platformApi";
 import "./prompt-groups.css";
 
 type Prompt = {
@@ -66,6 +67,10 @@ export function PromptGroups({
         id: id || null,
         prompt: prompt || null,
         revision: library?.revision ?? null,
+        platformAuth:
+          action === "save" || action === "delete"
+            ? await platform.nativeAuthorization()
+            : null,
       });
       if (token !== generation.current) return false;
       setLibrary(result);
@@ -115,6 +120,7 @@ export function PromptGroups({
         id: copying.id,
         targets: copyTargets,
         revision: library.revision,
+        platformAuth: await platform.nativeAuthorization(),
       });
       if (token === generation.current) {
         setCopying(null);
@@ -245,6 +251,11 @@ export function PromptGroups({
             </button>
           </div>
           <div className="pg-context">
+            <span>
+              {t(
+                "所有工作环境和工具共用套餐提示词组额度，复制副本也计入数量。",
+              )}
+            </span>
             {environment} ·{" "}
             {t("每个工具同时启用一条提示词；切换前自动保存当前文件内容。")}
           </div>

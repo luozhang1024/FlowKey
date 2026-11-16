@@ -239,11 +239,15 @@ pub async fn prompt_library(
     id: Option<String>,
     prompt: Option<Value>,
     revision: Option<String>,
+    platform_auth: Option<crate::entitlements::Auth>,
 ) -> Result<Value, String> {
     if !store::TOOLS.contains(&tool.as_str()) {
         return Err("工具无效".into());
     }
     let _guard = state.0.mutation.lock().await;
+    if action == "delete" {
+        crate::entitlements::Auth::required(platform_auth.clone())?;
+    }
     let (p, scope, directory) = {
         let s = state.0.store.lock().unwrap();
         (
@@ -282,10 +286,43 @@ pub async fn prompt_library(
         updated: now(),
     });
     let write = update(&mut lib, &action, id.as_deref(), value)?;
-    store::atomic_write(
+    let reservation = if action == "save" && id.is_none() {
+        let inventory = {
+            let store = state.0.store.lock().unwrap();
+            crate::entitlements::inventory(
+                &store,
+                &[(
+                    path.clone(),
+                    serde_json::to_value(&lib).map_err(|e| e.to_string())?,
+                )],
+                None,
+            )?
+        };
+        Some(crate::entitlements::reserve(platform_auth.clone(), inventory, "prompt_groups").await?)
+    } else {
+        None
+    };
+    if let Err(error) = store::atomic_write(
         &path,
         &serde_json::to_vec_pretty(&lib).map_err(|e| e.to_string())?,
-    )?;
+    ) {
+        if let Some(reservation) = reservation {
+            reservation.rollback().await?;
+        }
+        return Err(error);
+    }
+    if action == "delete" {
+        let auth = crate::entitlements::Auth::required(platform_auth)?;
+        let key = crate::entitlements::prompt_key(
+            &profile_id,
+            &path,
+            id.as_deref().ok_or("提示词 ID 缺失")?,
+        );
+        if let Err(error) = auth.remove("prompt-groups", &auth.key(&key)).await {
+            store::atomic_write(&path, &previous)?;
+            return Err(error);
+        }
+    }
     let result = if let Some(content) = write {
         match target(
             &state.0,
@@ -342,6 +379,7 @@ pub async fn copy_prompt_to_tools(
     id: String,
     targets: Vec<String>,
     revision: String,
+    platform_auth: Option<crate::entitlements::Auth>,
 ) -> Result<(), String> {
     if !store::TOOLS.contains(&tool.as_str())
         || targets.is_empty()
@@ -405,6 +443,21 @@ pub async fn copy_prompt_to_tools(
             serde_json::to_vec_pretty(&lib).map_err(|e| e.to_string())?,
         ));
     }
+    let overrides = staged
+        .iter()
+        .map(|(path, _, bytes)| {
+            Ok((
+                path.clone(),
+                serde_json::from_slice(bytes).map_err(|e| e.to_string())?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let inventory = {
+        let store = state.0.store.lock().unwrap();
+        crate::entitlements::inventory(&store, &overrides, None)?
+    };
+    let reservation =
+        crate::entitlements::reserve(platform_auth, inventory, "prompt_groups").await?;
     for (index, (path, _, bytes)) in staged.iter().enumerate() {
         if let Err(error) = store::atomic_write(path, bytes) {
             let mut failures = vec![];
@@ -418,6 +471,7 @@ pub async fn copy_prompt_to_tools(
                     failures.push(e);
                 }
             }
+            reservation.rollback().await?;
             return Err(if failures.is_empty() {
                 error
             } else {

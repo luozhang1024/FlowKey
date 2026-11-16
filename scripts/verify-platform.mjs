@@ -254,6 +254,7 @@ try {
         plan_id: catalog.find((p) => p.name === "Plus").id,
         channel: "sandbox",
         idempotency_key: "sandbox-e2e-order-key",
+        intent: "renewal",
       }),
     })
   ).json();

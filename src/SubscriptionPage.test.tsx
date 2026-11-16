@@ -101,6 +101,7 @@ describe("平台订阅", () => {
           subscription: paid
             ? {
                 name: "Plus",
+                plan_id: "plan-1",
                 expires_at: 2000000000,
                 entitlements: plan.entitlements,
               }
@@ -151,6 +152,7 @@ describe("平台订阅", () => {
     expect(Object.keys(creation!.body).sort()).toEqual([
       "channel",
       "idempotency_key",
+      "intent",
       "manual_method",
       "plan_id",
     ]);
@@ -158,6 +160,17 @@ describe("平台订阅", () => {
     paid = true;
     fireEvent.click(screen.getByRole("button", { name: "查询订单状态" }));
     await waitFor(() => expect(screen.getByText("1,000")).toBeTruthy());
+    expect(
+      (screen.getByRole("button", { name: "订阅 Plus" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.getByText("已订阅", { exact: true })).toBeTruthy();
+    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "续费当前套餐" }));
+    await waitFor(() => expect(confirmation).toHaveBeenCalled());
+    expect(
+      calls.filter((call) => call.path === "/orders" && call.body.plan_id),
+    ).toHaveLength(1);
     expect(screen.getByText(/平台积分暂不可用于模型调用/)).toBeTruthy();
     expect(window.localStorage.getItem("edge-platform-url")).toBe(
       "http://127.0.0.1:8090",

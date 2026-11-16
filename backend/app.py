@@ -73,6 +73,7 @@ class OrderInput(StrictModel):
     channel: Literal['manual', 'sandbox'] = 'manual'
     idempotency_key: str = Field(min_length=16, max_length=128)
     manual_method: Literal['wechat', 'alipay'] = 'wechat'
+    intent: Literal['purchase', 'renewal'] = 'purchase'
 
 
 class Confirmation(StrictModel):
@@ -86,9 +87,19 @@ class RefundInput(StrictModel):
 
 
 class WorkspaceInput(StrictModel):
-    id: str = Field(min_length=1, max_length=100)
+    id: str = Field(min_length=1, max_length=200)
     name: str = Field(min_length=1, max_length=100)
     kind: Literal['local', 'ssh']
+
+
+class PromptGroupInput(StrictModel):
+    id: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=200)
+
+
+class ResourceReservation(StrictModel):
+    workspaces: list[WorkspaceInput] = Field(default_factory=list, max_length=10000)
+    prompt_groups: list[PromptGroupInput] = Field(default_factory=list, max_length=10000)
 
 
 class PaymentSettings(StrictModel):
@@ -129,7 +140,7 @@ def grant_order(db, order_id):
     if plan['kind'] == 'subscription':
         current = active_subscription(db, user_id)
         if current:
-            if current['plan_id'] != plan['id']:
+            if current['plan_id'] != plan['id'] or json.loads(order['checkout'] or '{}').get('intent') != 'renewal':
                 db.execute("UPDATE orders SET status='manual_review' WHERE id=?", (order_id,))
                 return
             expires = current['expires_at'] + plan['duration_days'] * 86400
@@ -450,10 +461,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 JOIN credit_lots l ON l.id=e.lot_id WHERE e.user_id=? AND l.starts_at<=? AND l.expires_at>?''',
                                  (user['id'], now(), now())).fetchone()[0]
             workspace_count = db.execute('SELECT COUNT(*) FROM workspaces WHERE user_id=?', (user['id'],)).fetchone()[0]
+            prompt_count = db.execute('SELECT COUNT(*) FROM prompt_groups WHERE user_id=?', (user['id'],)).fetchone()[0]
             info = dict(sub) if sub else None
             if info:
                 info['entitlements'] = json.loads(info['entitlements'])
-            return {'subscription': info, 'balance': balance, 'usage': {'workspaces': workspace_count},
+            return {'subscription': info, 'balance': balance, 'usage': {'workspaces': workspace_count, 'prompt_groups': prompt_count},
                     'gateway_available': False, 'auto_renew': False}
 
     @app.get('/ledger')
@@ -488,11 +500,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 old_method = json.loads(existing['checkout'] or '{}').get('method')
                 if body.channel == 'manual' and old_method and old_method != body.manual_method:
                     raise HTTPException(409, '幂等键已用于其他支付方式')
+                if json.loads(existing['checkout'] or '{}').get('intent', 'purchase') != body.intent:
+                    raise HTTPException(409, '幂等键已用于不同购买操作')
                 return order_json(existing)
             plan = db.execute('SELECT * FROM plans WHERE id=? AND published=1', (body.plan_id,)).fetchone()
             if not plan:
                 raise HTTPException(404, '套餐未发布或已停用')
             sub = active_subscription(db, user['id'])
+            if plan['kind'] == 'subscription' and sub and body.intent != 'renewal':
+                raise HTTPException(409, '已开通有效套餐，请使用续费入口，不可重复订阅')
+            if body.intent == 'renewal' and (plan['kind'] != 'subscription' or not sub):
+                raise HTTPException(409, '没有可续费的有效套餐，请重新选择订阅')
             if plan['kind'] == 'subscription' and sub and sub['plan_id'] != plan['id']:
                 raise HTTPException(409, '当前套餐到期后可购买其他套餐，首版暂不支持折算升级')
             if plan['kind'] == 'credits' and not sub:
@@ -506,6 +524,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         raise HTTPException(409, '请先完成或取消已有套餐订单')
             order_id = uid()
             checkout = adapter.checkout({'id': order_id})
+            checkout['intent'] = body.intent
             if body.channel == 'manual':
                 checkout['method'] = body.manual_method
             db.execute('INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -550,6 +569,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Separate committed payment receipt from the atomic grant; a crash is recoverable.
         with database.connect() as db:
             grant_order(db, event['order_id'])
+        return {'ok': True}
+
+    @app.post('/entitlements/reserve')
+    def reserve_resources(body: ResourceReservation, user=Depends(current_user)):
+        # One transaction checks both global quotas, including concurrent installations.
+        with database.connect() as db:
+            sub = active_subscription(db, user['id'])
+            if not sub:
+                raise HTTPException(403, '请先开通有效套餐再新增工作环境或提示词组')
+            limits = json.loads(sub['entitlements'])
+            created = {}
+            for table, resources, label in [('workspaces', body.workspaces, '工作环境'), ('prompt_groups', body.prompt_groups, '提示词组')]:
+                incoming = {item.id: item for item in resources}
+                existing = {r['id'] for r in db.execute(f'SELECT id FROM {table} WHERE user_id=?', (user['id'],))}
+                additions = set(incoming) - existing
+                if additions and len(existing) + len(additions) > limits[table]:
+                    raise HTTPException(403, f'已达到{label}上限（{limits[table]}），请删除不需要的项目后重试')
+                for identity in additions:
+                    item = incoming[identity]
+                    if table == 'workspaces':
+                        db.execute('INSERT INTO workspaces VALUES (?,?,?,?,?)', (identity, user['id'], item.name, item.kind, now()))
+                    else:
+                        db.execute('INSERT INTO prompt_groups VALUES (?,?,?,?)', (identity, user['id'], item.name, now()))
+                created[table] = sorted(additions)
+            return created
+
+    @app.get('/prompt-groups')
+    def prompt_groups(user=Depends(current_user)):
+        with database.connect() as db:
+            return [dict(r) for r in db.execute('SELECT * FROM prompt_groups WHERE user_id=?', (user['id'],))]
+
+    @app.delete('/prompt-groups/{group_id}')
+    def remove_prompt_group(group_id: str, user=Depends(current_user)):
+        with database.connect() as db:
+            db.execute('DELETE FROM prompt_groups WHERE id=? AND user_id=?', (group_id, user['id']))
         return {'ok': True}
 
     @app.get('/workspaces')

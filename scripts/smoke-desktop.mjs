@@ -149,10 +149,38 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await signIntoSmokePlatform(page, accountService.url, output);
+  const nativeTokens = await (
+    await fetch(accountService.url + "/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "desktop-smoke@example.test",
+        password: "desktop-test-password-1234",
+        device_key: "smoke-native-commands",
+      }),
+    })
+  ).json();
+  if (!nativeTokens.access_token)
+    throw new Error("Native smoke authorization failed");
+  const platformAuth = {
+    baseUrl: accountService.url,
+    accessToken: nativeTokens.access_token,
+    clientId: "smoke-native",
+  };
   const ipc = (command, args = {}) =>
     page.evaluate(
       ({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args),
-      { command, args },
+      {
+        command,
+        args: [
+          "save_profile",
+          "delete_profile",
+          "prompt_library",
+          "copy_prompt_to_tools",
+        ].includes(command)
+          ? { ...args, platformAuth }
+          : args,
+      },
     );
   await expect(
     page.getByRole("button", { name: "打开导航", exact: true }),

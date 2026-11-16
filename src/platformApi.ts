@@ -33,6 +33,15 @@ export class PlatformApi {
   hasSession() {
     return this.tokens !== null;
   }
+  async nativeAuthorization() {
+    await this.request("/me");
+    if (!this.tokens) throw new Error("请先登录平台账号");
+    return {
+      baseUrl: this.baseUrl,
+      accessToken: this.tokens.access_token,
+      clientId: platformDeviceKey(),
+    };
+  }
 
   setTokens(tokens: PlatformTokens | null) {
     this.tokens = tokens;

@@ -55,10 +55,10 @@ def publish(platform, kind='subscription', name='Plus', price=2900):
     return plan
 
 
-def order(platform, plan, channel='manual', key='order-key-123456789', tokens=None):
+def order(platform, plan, channel='manual', key='order-key-123456789', tokens=None, intent='purchase'):
     _, client, _, _, user, _ = platform
     response = client.post('/orders', headers=auth(tokens or user), json={
-        'plan_id': plan['id'], 'channel': channel, 'idempotency_key': key,
+        'plan_id': plan['id'], 'channel': channel, 'idempotency_key': key, 'intent': intent,
     })
     assert response.status_code == 201, response.text
     return response.json()
@@ -164,7 +164,7 @@ def test_cancelled_and_late_payments_enter_review(platform):
     assert client.get('/subscription', headers=auth(user)).json()['balance'] == 0
     result = client.post('/admin/orders/' + purchase['id'] + '/retry-grant', headers=auth(admin, True))
     assert result.json()['status'] == 'paid'
-    second = order(platform, purchase['snapshot'], channel='sandbox', key='second-order-123456')
+    second = order(platform, purchase['snapshot'], channel='sandbox', key='second-order-123456', intent='renewal')
     with app.state.database.connect() as db:
         db.execute('UPDATE orders SET expires_at=? WHERE id=?', (now() - 1, second['id']))
     assert sandbox_notify(platform, second, transaction_id='late-payment').status_code == 200
@@ -185,7 +185,7 @@ def test_grant_failure_recovers_on_restart(platform):
         assert second_client.get('/subscription', headers=auth(user)).json()['balance'] == 1000
         assert second_client.get('/orders/' + purchase['id'], headers=auth(user)).json()['status'] == 'paid'
     # Transaction rollback covers subscription, lot, ledger, and paid state together.
-    next_purchase = order(platform, purchase['snapshot'], channel='sandbox', key='recovery-order-key-2')
+    next_purchase = order(platform, purchase['snapshot'], channel='sandbox', key='recovery-order-key-2', intent='renewal')
     with patch('backend.app.grant_order', side_effect=RuntimeError()):
         with pytest.raises(RuntimeError):
             sandbox_notify(platform, next_purchase, transaction_id='second-tx')
@@ -218,7 +218,8 @@ def test_workspace_limit_renewal_and_refund(platform):
     for identity, expected in [('board-1', 200), ('board-1', 200), ('board-2', 403)]:
         result = client.post('/workspaces', headers=auth(user), json={'id': identity, 'name': 'Board', 'kind': 'ssh'})
         assert result.status_code == expected
-    renewal = order(platform, plan, key='renewal-order-key-1')
+    assert client.post('/orders', headers=auth(user), json={'plan_id': plan['id'], 'idempotency_key':'duplicate-purchase-key'}).status_code == 409
+    renewal = order(platform, plan, key='renewal-order-key-1', intent='renewal')
     confirm(platform, renewal, transaction='renewal-payment')
     assert client.get('/subscription', headers=auth(user)).json()['subscription']['expires_at'] == expiry + 30 * 86400
     # Refunding an ancestor while a renewal depends on it is not allowed.
@@ -436,3 +437,53 @@ def test_admin_user_detail_has_orders_devices_and_no_credentials(platform):
     serialized = json.dumps(result)
     for secret in ('password', 'access_hash', 'refresh_hash', 'client_key', user['access_token']):
         assert secret not in serialized
+
+
+def test_atomic_resource_limits_release_and_cross_device_race(platform):
+    app, client, _, _, user, other = platform
+    plan = publish(platform)
+    confirm(platform, order(platform, plan))
+    def reserve(workspaces=None, prompts=None, tokens=user):
+        return client.post('/entitlements/reserve', headers=auth(tokens), json={'workspaces': workspaces or [], 'prompt_groups': prompts or []})
+    local = {'id':'install-a:windows','name':'Windows','kind':'local'}
+    assert reserve([local]).status_code == 200
+    assert reserve([local]).json()['workspaces'] == []
+    remote = {'id':'install-a:ssh','name':'Board','kind':'ssh'}
+    assert reserve([remote]).status_code == 403
+    assert reserve(prompts=[{'id':str(i),'name':'Prompt'} for i in range(4)]).status_code == 403
+    assert client.get('/prompt-groups',headers=auth(user)).json() == []
+    assert reserve(prompts=[{'id':str(i),'name':'Prompt'} for i in range(2)]).status_code == 200
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes = list(pool.map(lambda id: reserve(prompts=[{'id':id,'name':'Concurrent'}]).status_code, ['install-a:third','install-b:third']))
+    assert sorted(codes) == [200,403]
+    assert client.get('/subscription',headers=auth(user)).json()['usage'] == {'workspaces':1,'prompt_groups':3}
+    # Other accounts cannot free this account's occupied quota.
+    client.delete('/prompt-groups/0',headers=auth(other))
+    assert len(client.get('/prompt-groups',headers=auth(user)).json()) == 3
+    client.delete('/prompt-groups/0',headers=auth(user))
+    assert reserve(prompts=[{'id':'replacement','name':'Replacement'}]).status_code == 200
+    assert reserve([remote],prompts=[{'id':'atomic-failure','name':'No partial write'}]).status_code == 403
+    assert 'atomic-failure' not in {p['id'] for p in client.get('/prompt-groups',headers=auth(user)).json()}
+    with app.state.database.connect() as db:
+        db.execute('UPDATE subscriptions SET expires_at=?',(now()-1,))
+    assert reserve(prompts=[{'id':'expired','name':'Denied'}]).status_code == 403
+    assert len(client.get('/prompt-groups',headers=auth(user)).json()) == 3
+
+
+def test_active_plan_duplicate_purchase_requires_explicit_renewal(platform):
+    _, client, _, _, user, _ = platform
+    plan=publish(platform)
+    body={'plan_id':plan['id'],'idempotency_key':'explicit-renewal-purchase'}
+    assert client.post('/orders',headers=auth(user),json={**body,'intent':'renewal'}).status_code == 409
+    purchase=order(platform,plan)
+    confirm(platform,purchase)
+    before=client.get('/subscription',headers=auth(user)).json()
+    assert client.post('/orders',headers=auth(user),json=body).status_code == 409
+    renewal=client.post('/orders',headers=auth(user),json={**body,'intent':'renewal'})
+    assert renewal.status_code == 201
+    assert renewal.json()['checkout']['intent'] == 'renewal'
+    assert client.post('/orders',headers=auth(user),json=body).status_code == 409
+    assert confirm(platform,renewal.json(),transaction='explicit-renewal-tx').status_code == 200
+    after=client.get('/subscription',headers=auth(user)).json()
+    assert after['subscription']['expires_at'] == before['subscription']['expires_at'] + 30*86400
+    assert after['subscription']['entitlements'] == before['subscription']['entitlements']

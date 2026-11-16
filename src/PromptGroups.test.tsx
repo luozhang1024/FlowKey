@@ -1,4 +1,13 @@
 import React from "react";
+vi.mock("./platformApi", () => ({
+  platform: {
+    nativeAuthorization: vi.fn(async () => ({
+      baseUrl: "https://example.test",
+      accessToken: "test-only-token",
+      clientId: "test-device",
+    })),
+  },
+}));
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import {
   render,
@@ -60,6 +69,11 @@ it("copies independent prompts to selected other tools without enabling them", a
       id: "one",
       targets: ["claude"],
       revision: "revision-one",
+      platformAuth: {
+        baseUrl: "https://example.test",
+        accessToken: "test-only-token",
+        clientId: "test-device",
+      },
     }),
   );
   expect((await screen.findByRole("status")).textContent).toContain(

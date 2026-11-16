@@ -1,6 +1,7 @@
 mod accounts;
 mod browser;
 mod editor;
+mod entitlements;
 mod extra_tools;
 mod local;
 mod native_provider;
@@ -214,8 +215,26 @@ async fn connection_status(state: tauri::State<'_, State>) -> Result<Value, Stri
 }
 
 #[tauri::command]
-async fn save_profile(state: tauri::State<'_, State>, profile: Profile) -> Result<Value, String> {
+async fn save_profile(
+    state: tauri::State<'_, State>,
+    profile: Profile,
+    platform_auth: Option<entitlements::Auth>,
+) -> Result<Value, String> {
     let _mutation = state.0.mutation.lock().await;
+    profile.validate()?;
+    let inventory = {
+        let store = state.0.store.lock().unwrap();
+        if store.profile(&profile.id).is_err() {
+            Some(entitlements::inventory(&store, &[], Some(&profile))?)
+        } else {
+            None
+        }
+    };
+    let reservation = if let Some(inventory) = inventory {
+        Some(entitlements::reserve(platform_auth, inventory, "workspaces").await?)
+    } else {
+        None
+    };
     if state.0.active.lock().unwrap().contains_key(&profile.id) {
         return Err("请等待此环境任务结束再编辑".into());
     }
@@ -231,13 +250,19 @@ async fn save_profile(state: tauri::State<'_, State>, profile: Profile) -> Resul
     }
     state.0.connections.lock().await.remove(&profile.id);
     let core = state.0.clone();
-    tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         let mut store = core.store.lock().unwrap();
         store.save_profile(profile)?;
         Ok(store.snapshot())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if result.is_err() {
+        if let Some(reservation) = reservation {
+            reservation.rollback().await?;
+        }
+    }
+    result
 }
 
 #[tauri::command]
@@ -254,7 +279,11 @@ async fn select_profile(state: tauri::State<'_, State>, id: String) -> Result<()
 }
 
 #[tauri::command]
-async fn delete_profile(state: tauri::State<'_, State>, id: String) -> Result<Value, String> {
+async fn delete_profile(
+    state: tauri::State<'_, State>,
+    id: String,
+    platform_auth: Option<entitlements::Auth>,
+) -> Result<Value, String> {
     let _mutation = state.0.mutation.lock().await;
     if state.0.routing.servers.lock().await.contains_key(&id) {
         return Err("请先停止此环境的模型路由服务".into());
@@ -273,8 +302,28 @@ async fn delete_profile(state: tauri::State<'_, State>, id: String) -> Result<Va
         return Err("请先断开此环境所有连接".into());
     }
     state.0.connections.lock().await.remove(&id);
+    let release = if let Some(auth) = platform_auth {
+        let auth = entitlements::Auth::required(Some(auth))?;
+        let inventory = {
+            let store = state.0.store.lock().unwrap();
+            entitlements::inventory(&store, &[], None)?
+        };
+        let prefix = format!("{id}:");
+        let prompt_ids = inventory["prompt_groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["id"].as_str())
+            .filter(|key| key.starts_with(&prefix))
+            .map(|key| auth.key(key))
+            .collect::<Vec<_>>();
+        Some((auth, prompt_ids))
+    } else {
+        return Err("请登录平台后再删除工作环境".into());
+    };
+    let released_id = id.clone();
     let core = state.0.clone();
-    tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         let mut live = core.store.lock().unwrap();
         let mut s = live.clone();
         if s.profile(&id)?.is_local() {
@@ -317,7 +366,16 @@ async fn delete_profile(state: tauri::State<'_, State>, id: String) -> Result<Va
         Ok(live.snapshot())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if result.is_ok() {
+        if let Some((auth, prompts)) = release {
+            auth.remove("workspaces", &auth.key(&released_id)).await?;
+            for key in prompts {
+                auth.remove("prompt-groups", &key).await?;
+            }
+        }
+    }
+    result
 }
 
 #[tauri::command]
@@ -799,6 +857,7 @@ pub fn run() {
             prompts::copy_prompt_to_tools,
             sessions::query_sessions,
             prompts::prompt_library,
+            entitlements::local_resource_usage,
             skills::skills_request,
             usage_pricing::usage_pricing,
             tool_management::tool_inventory,

@@ -91,3 +91,7 @@ CREATE INDEX IF NOT EXISTS ledger_user ON ledger_entries(user_id, id);
 CREATE TABLE IF NOT EXISTS platform_settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS prompt_groups (
+  id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
+  created_at INTEGER NOT NULL, PRIMARY KEY(user_id, id)
+);
