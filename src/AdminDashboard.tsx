@@ -1,8 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { platform, paymentQrUrl as qrSource } from "./platformApi";
 import "./admin.css";
+import { GatewayAdmin } from "./GatewayAdmin";
+import { yuan } from "./WalletPage";
 
-type Section = "overview" | "plans" | "orders" | "payments" | "users" | "audit";
+type Section =
+  | "overview"
+  | "plans"
+  | "models"
+  | "billing"
+  | "orders"
+  | "payments"
+  | "users"
+  | "audit";
 interface Plan {
   id: string;
   name: string;
@@ -50,6 +60,7 @@ interface UserDetail {
   user: Pick<User, "id" | "email" | "role" | "created_at">;
   subscription: { name: string; expires_at: number } | null;
   balance: number;
+  balance_unit?: string;
   orders: Order[];
   devices: {
     id: string;
@@ -60,6 +71,8 @@ interface UserDetail {
   workspaces: { id: string; name: string; kind: string; created_at: number }[];
 }
 interface Overview {
+  wallet_spent?: number;
+  total_tokens?: number;
   users: number;
   active_subscriptions: number;
   pending_orders: number;
@@ -77,15 +90,21 @@ const nav: { id: Section; title: string; description: string; icon: string }[] =
       icon: "▦",
     },
     {
-      id: "plans",
-      title: "套餐管理",
-      description: "管理套餐价格、权益和上架状态",
+      id: "models",
+      title: "模型 API",
+      description: "配置模型 API、密钥、出口代理与 Token 销售价格",
       icon: "▤",
+    },
+    {
+      id: "billing",
+      title: "余额与用量",
+      description: "查看用户余额、Token 消费和异常用量对账",
+      icon: "¥",
     },
     {
       id: "orders",
       title: "订单管理",
-      description: "核对收款、开通订阅与处理退款",
+      description: "核对充值到账、查看历史订单与处理退款",
       icon: "▧",
     },
     {
@@ -97,7 +116,7 @@ const nav: { id: Section; title: string; description: string; icon: string }[] =
     {
       id: "users",
       title: "用户管理",
-      description: "查看注册用户、订阅与工作环境",
+      description: "查看注册用户、余额与工作环境",
       icon: "♙",
     },
     {
@@ -112,7 +131,7 @@ const date = (value: number) =>
   new Date(value * 1000).toLocaleString("zh-CN", { hour12: false });
 const labels: Record<string, string> = {
   pending: "待支付",
-  paid: "已开通",
+  paid: "已到账",
   cancelled: "已取消 / 超时",
   refunded: "已退款",
   manual_review: "待核对",
@@ -530,6 +549,9 @@ export function AdminDashboard() {
             <Empty text="数据加载失败，请点击重新加载" />
           ) : (
             <>
+              {(section === "models" || section === "billing") && (
+                <GatewayAdmin section={section} totp={totp} />
+              )}
               {section === "overview" && (
                 <>
                   <div className="ad-stats">
@@ -540,9 +562,9 @@ export function AdminDashboard() {
                         "平台注册账号总数",
                       ],
                       [
-                        "有效订阅",
-                        overview.active_subscriptions.toLocaleString(),
-                        "当前在有效期内的用户",
+                        "模型消费",
+                        yuan(overview.wallet_spent || 0),
+                        "已按实际 Token 结算的消费",
                       ],
                       [
                         "待支付订单",
@@ -1076,7 +1098,7 @@ export function AdminDashboard() {
                   <dd>{date(userDetail.user.created_at)}</dd>
                 </div>
                 <div>
-                  <dt>当前订阅</dt>
+                  <dt>历史订阅</dt>
                   <dd>
                     {userDetail.subscription
                       ? `${userDetail.subscription.name} · ${date(userDetail.subscription.expires_at)} 到期`
@@ -1084,8 +1106,12 @@ export function AdminDashboard() {
                   </dd>
                 </div>
                 <div>
-                  <dt>可用积分</dt>
-                  <dd>{userDetail.balance.toLocaleString()}</dd>
+                  <dt>账户余额</dt>
+                  <dd>
+                    {userDetail.balance_unit === "micros"
+                      ? yuan(userDetail.balance)
+                      : `${userDetail.balance.toLocaleString()} 历史积分`}
+                  </dd>
                 </div>
               </dl>
               <h3>购买订单（最近 100 条）</h3>
@@ -1331,7 +1357,7 @@ export function AdminDashboard() {
             <header>
               <h2 id="order-dialog-title">
                 {orderAction.action === "confirm"
-                  ? "核对到账并开通"
+                  ? "核对到账并入账"
                   : "登记已完成的退款"}
               </h2>
               <button
@@ -1362,7 +1388,7 @@ export function AdminDashboard() {
                     await refresh();
                   },
                   orderAction.action === "confirm"
-                    ? "到账已确认，订阅已开通"
+                    ? "到账已确认，充值余额已入账"
                     : "退款已登记，相关权益已收回",
                 );
               }}
@@ -1374,7 +1400,7 @@ export function AdminDashboard() {
               <p className="ad-muted ad-mono">{orderAction.order.id}</p>
               <p className="ad-payment-intro">
                 {orderAction.action === "confirm"
-                  ? "请先在微信或支付宝核实实际到账，填写真实交易流水后开通。"
+                  ? "请先在微信或支付宝核实实际到账，填写真实交易流水后入账。"
                   : "请先在原支付渠道完成退款。此操作只登记退款并收回权益，不会向用户转账。"}
               </p>
               {error && (
@@ -1418,7 +1444,7 @@ export function AdminDashboard() {
                   {busy
                     ? "正在处理…"
                     : orderAction.action === "confirm"
-                      ? "确认到账并开通"
+                      ? "确认到账并入账"
                       : "确认登记退款"}
                 </button>
               </div>

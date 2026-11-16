@@ -1,5 +1,6 @@
 mod accounts;
 mod browser;
+mod chat;
 mod editor;
 mod entitlements;
 mod extra_tools;
@@ -849,6 +850,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            chat::chat_turn,
+            chat::cancel_chat,
+            chat::prepare_chat_tools,
             routing::routing_status,
             routing::save_routing,
             routing::routing_service,

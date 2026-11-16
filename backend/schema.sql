@@ -95,3 +95,35 @@ CREATE TABLE IF NOT EXISTS prompt_groups (
   id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
   created_at INTEGER NOT NULL, PRIMARY KEY(user_id, id)
 );
+-- Monetary wallet units: 1 CNY = 1,000,000 micros. Legacy credits remain separate.
+CREATE TABLE IF NOT EXISTS wallet_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL REFERENCES users(id),
+  amount INTEGER NOT NULL, kind TEXT NOT NULL, reference TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS wallet_no_update BEFORE UPDATE ON wallet_entries
+BEGIN SELECT RAISE(ABORT, 'wallet is append only'); END;
+CREATE TRIGGER IF NOT EXISTS wallet_no_delete BEFORE DELETE ON wallet_entries
+BEGIN SELECT RAISE(ABORT, 'wallet is append only'); END;
+CREATE INDEX IF NOT EXISTS wallet_user ON wallet_entries(user_id,id);
+CREATE TABLE IF NOT EXISTS model_routes (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, tool TEXT NOT NULL,
+  base_url TEXT NOT NULL, model TEXT NOT NULL, secret TEXT NOT NULL, proxy_secret TEXT NOT NULL,
+  input_rate INTEGER NOT NULL, output_rate INTEGER NOT NULL,
+  cache_read_rate INTEGER NOT NULL, cache_write_rate INTEGER NOT NULL,
+  enabled INTEGER NOT NULL, max_output INTEGER NOT NULL, version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gateway_sessions (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  device_id TEXT NOT NULL REFERENCES devices(id), token_hash TEXT UNIQUE NOT NULL,
+  route_id TEXT NOT NULL REFERENCES model_routes(id), expires_at INTEGER NOT NULL, revoked_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS model_requests (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), route_id TEXT NOT NULL,
+  model TEXT NOT NULL, tool TEXT NOT NULL, state TEXT NOT NULL, reserved INTEGER NOT NULL,
+  cost INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0, cached_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0, price_snapshot TEXT NOT NULL,
+  upstream_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS requests_user ON model_requests(user_id,created_at);

@@ -110,6 +110,8 @@ try {
         return id;
       },
       async invoke(name, args = {}) {
+        if (name === "prepare_chat_tools")
+          return { codex: "已安装", claude: "已安装" };
         if (name === "routing_status")
           return {
             config: structuredClone(routingConfig),
@@ -352,20 +354,54 @@ try {
   await page.route("http://127.0.0.1:8090/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const value =
-      path === "/auth/config"
-        ? { local_auth: true, oidc: false, channels: ["manual"] }
-        : path === "/auth/login"
-          ? {
-              access_token: "ui-fixture",
-              refresh_token: "ui-fixture-refresh",
-              expires_in: 900,
-            }
-          : {
-              id: "ui-user",
-              email: "ui@example.test",
-              role: "member",
-              device_id: "ui-device",
-            };
+      path === "/models"
+        ? [
+            {
+              id: "demo-codex",
+              name: "Codex",
+              model: "code-model",
+              tool: "codex",
+              input_rate: 10000000,
+              output_rate: 30000000,
+              max_output: 4096,
+            },
+            {
+              id: "demo-codex-fast",
+              name: "Codex Fast",
+              model: "code-model-fast",
+              tool: "codex",
+              input_rate: 2000000,
+              output_rate: 8000000,
+              max_output: 4096,
+            },
+          ]
+        : ["/orders", "/usage", "/wallet/ledger"].includes(path)
+          ? []
+          : path === "/wallet"
+            ? {
+                available_micros: 12000000,
+                held_micros: 0,
+                balance_micros: 12000000,
+                spent: 30000,
+                requests: 4,
+                input_tokens: 100,
+                output_tokens: 50,
+                cached_tokens: 0,
+              }
+            : path === "/auth/config"
+              ? { local_auth: true, oidc: false, channels: ["manual"] }
+              : path === "/auth/login"
+                ? {
+                    access_token: "ui-fixture",
+                    refresh_token: "ui-fixture-refresh",
+                    expires_in: 900,
+                  }
+                : {
+                    id: "ui-user",
+                    email: "ui@example.test",
+                    role: "member",
+                    device_id: "ui-device",
+                  };
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -459,51 +495,23 @@ try {
   }
   await page.screenshot({ path: resolve(output, "environment-tools.png") });
   await page.getByRole("button", { name: "模型服务", exact: true }).click();
-  await page.mouse.move(0, 0);
-  await expect(page.locator(".service-actions")).toHaveCSS("opacity", "1");
-  await page.locator(".service-card").hover();
-  await expect(page.locator(".service-actions")).toHaveCSS("opacity", "1");
-  await page.evaluate(async () => {
-    const data = await window.__TAURI_INTERNALS__.invoke("snapshot");
-    await window.__TAURI_INTERNALS__.invoke("save_service", {
-      profileId: data.selected_profile,
-      entry: {
-        id: "c".repeat(32),
-        name: "Custom API",
-        base_url: "https://example.com/v1",
-        model: "test-model",
-        protocol: "responses",
-        tool: "codex",
-      },
-    });
-  });
-  const serviceRows = page.locator(".service-card");
-  await expect(serviceRows).toHaveCount(2);
-  await serviceRows.nth(1).dragTo(serviceRows.nth(0));
-  await expect(serviceRows.first().locator(".service-info b")).toHaveText(
-    "Custom API",
-  );
-  await serviceRows.first().hover();
-  await serviceRows
-    .first()
-    .getByRole("button", { name: "启用", exact: true })
-    .click();
+  await page.screenshot({ path: resolve(output, "embedded-chat.png") });
   await expect(
-    serviceRows.first().getByRole("button", { name: "使用中", exact: true }),
-  ).toBeVisible();
-  await page.screenshot({ path: resolve(output, "model-reordered.png") });
-  await page.getByRole("tab", { name: "Claude Code", exact: true }).click();
-  await expect(page.locator(".service-info b")).toHaveText("Claude Official");
-  await page.screenshot({ path: resolve(output, "claude-official.png") });
-  await expect(
-    page.getByRole("button", { name: "使用中", exact: true }),
+    page.getByText("高级：个人 API 直连配置（不使用平台余额）"),
   ).toHaveCount(0);
   await page
-    .getByRole("tab", { name: "DeepSeek Harness", exact: true })
+    .getByRole("button", { name: "选择工具和模型", exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "启用 DeepSeek 账号", exact: true }),
+    page.getByRole("dialog", { name: "工具和模型", exact: true }),
   ).toBeVisible();
+  await page.getByRole("menuitem", { name: /Codex/ }).hover();
+  await page.screenshot({
+    path: resolve(output, "chat-cascade-models-v15.png"),
+  });
+  await page.getByRole("menuitem", { name: /DeepSeek/ }).click();
+  await expect(page.getByText("暂无可用模型", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "关闭模型选择", exact: true }).click();
   await page.getByRole("button", { name: "会话中心", exact: true }).click();
   await page.getByRole("button", { name: /为板卡配置工具/ }).click();
   await page.getByRole("button", { name: "改动", exact: true }).click();
@@ -615,6 +623,9 @@ try {
     path: resolve(output, "authorization-harness-light.png"),
   });
   await page.getByRole("button", { name: "使用统计", exact: true }).click();
+  await page
+    .getByText("本地工具日志参考（不作为平台扣费依据）", { exact: true })
+    .click();
   await expect(page.locator(".usage-table tbody tr")).toHaveCount(12);
   await expect(page.locator(".usage-tools img")).toHaveCount(9);
   await page.screenshot({ path: resolve(output, "usage-light.png") });
@@ -625,6 +636,9 @@ try {
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "☾ 深色", exact: true }).click();
   await page.getByRole("button", { name: "使用统计", exact: true }).click();
+  await page
+    .getByText("本地工具日志参考（不作为平台扣费依据）", { exact: true })
+    .click();
   await expect(page.locator(".usage-table tbody tr")).toHaveCount(12);
   await page.screenshot({ path: resolve(output, "usage-dark.png") });
   await page.setViewportSize({ width: 980, height: 660 });

@@ -17,7 +17,7 @@ TOTP_SECRET = 'JBSWY3DPEHPK3PXP'
 
 @pytest.fixture
 def platform(tmp_path):
-    settings = Settings(database=str(tmp_path / 'platform.sqlite3'), local_auth=True, seed_default_plans=False,
+    settings = Settings(database=str(tmp_path / 'platform.sqlite3'), billing_mode='legacy', local_auth=True, seed_default_plans=False,
                         admin_totp_secret=TOTP_SECRET, admin_mfa_required=True, sandbox_secret='test-only-sandbox-secret',
                         manual_qr_url='https://example.invalid/qr.png')
     app = create_app(settings)
@@ -326,13 +326,13 @@ def test_sqlite_online_backup_and_reopen(platform, tmp_path):
         source.backup(backup)
         assert backup.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
         assert backup.execute('SELECT SUM(amount) FROM ledger_entries').fetchone()[0] == 1000
-    restored = create_app(Settings(database=str(destination)))
+    restored = create_app(Settings(database=str(destination), billing_mode='legacy'))
     with TestClient(restored) as restored_client:
         assert restored_client.get('/subscription', headers=auth(user)).json()['balance'] == 1000
 
 
 def test_default_tiers_can_be_purchased_and_are_not_reset(tmp_path):
-    settings = Settings(database=str(tmp_path / 'defaults.sqlite3'), local_auth=True,
+    settings = Settings(database=str(tmp_path / 'defaults.sqlite3'), billing_mode='legacy', local_auth=True,
                         manual_qr_url='https://example.test/qr.png')
     app = create_app(settings)
     with TestClient(app) as client:

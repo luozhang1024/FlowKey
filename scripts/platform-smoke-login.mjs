@@ -29,7 +29,8 @@ export async function startSmokePlatform(output) {
         ...process.env,
         EDGE_DATABASE: join(output, "platform.sqlite3"),
         EDGE_LOCAL_AUTH: "true",
-        EDGE_SEED_DEFAULT_PLANS: "true",
+        EDGE_SEED_DEFAULT_PLANS: "false",
+        EDGE_BILLING_MODE: "wallet",
         EDGE_SANDBOX_SECRET: "",
         EDGE_ORIGINS:
           "tauri://localhost,http://tauri.localhost,https://tauri.localhost",
@@ -110,38 +111,10 @@ export async function signIntoSmokePlatform(page, url, output) {
   await expect(
     page.getByRole("button", { name: "打开导航", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "我的订阅", exact: true }).click();
-  for (const name of ["Plus", "Pro", "Max"])
-    await expect(
-      page.getByRole("button", { name: "订阅 " + name, exact: true }),
-    ).toBeVisible();
-  await page.screenshot({
-    path: join(output, "three-subscription-tiers.png"),
-    fullPage: true,
-  });
+  await page.getByRole("button", { name: "我的余额", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "我的余额", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: join(output, "wallet.png"), fullPage: true });
   await page.getByRole("button", { name: "← 返回唱片台", exact: true }).click();
-  // Give only this disposable smoke account an active Max subscription for native edits.
-  execFileSync(
-    "python",
-    [
-      "-c",
-      `
-import json, sqlite3
-from backend.app import plan_json, grant_order
-from backend.security import now, uid
-with sqlite3.connect(__import__('os').environ['EDGE_DATABASE']) as db:
-    db.row_factory=sqlite3.Row
-    user=db.execute("SELECT id FROM users WHERE email='desktop-smoke@example.test'").fetchone()[0]
-    plan=plan_json(db.execute("SELECT * FROM plans WHERE id='default-max-v1'").fetchone())
-    order=uid()
-    db.execute('INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?)',(order,user,uid(),plan['id'],json.dumps(plan),'sandbox','paid_pending_grant',now(),now()+1800,json.dumps({'intent':'purchase'})))
-    grant_order(db,order)
-`,
-    ],
-    {
-      env: { ...process.env, EDGE_DATABASE: join(output, "platform.sqlite3") },
-      windowsHide: true,
-      stdio: "pipe",
-    },
-  );
 }

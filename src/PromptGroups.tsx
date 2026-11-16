@@ -253,7 +253,7 @@ export function PromptGroups({
           <div className="pg-context">
             <span>
               {t(
-                "所有工作环境和工具共用套餐提示词组额度，复制副本也计入数量。",
+                "提示词组可跨工具复用。平台已采用余额计费，提示词组不再受套餐数量限制。",
               )}
             </span>
             {environment} ·{" "}

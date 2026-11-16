@@ -171,14 +171,14 @@ export function PlatformAuth({
           <p>
             {t(
               adminOnly
-                ? "管理套餐价格、用户订单和平台运营配置。"
-                : "注册并登录后，连接设备、安装开发工具，管理你的模型服务与订阅。",
+                ? "管理模型 API、出口代理、用户余额与用量计费。"
+                : "注册并登录后，充值余额，使用 Codex、DeepSeek 和 Claude Code。",
             )}
           </p>
           <div className="platform-auth-tiers">
-            {["Plus", "Pro", "Max"].map((name, index) => (
+            {["Codex", "DeepSeek", "Claude Code"].map((name, index) => (
               <div key={name}>
-                <small>{t(`套餐 ${index + 1}`)}</small>
+                <small>{t(index === 1 ? "模型 API" : "内嵌 CLI")}</small>
                 <strong>{name}</strong>
               </div>
             ))}
@@ -233,7 +233,7 @@ export function PlatformAuth({
             {t(
               mode === "register"
                 ? "先注册账号，再登录进入工作台。"
-                : "登录后继续管理你的工作环境与套餐。",
+                : "登录后继续对话、管理余额与工作环境。",
             )}
           </p>
           {(error || connectionError) && (

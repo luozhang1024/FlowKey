@@ -1354,7 +1354,7 @@ try {
         version: expectedVersion,
         checks: [
           "native startup",
-          "registration then explicit login before workspace; Plus/Pro/Max subscription plans",
+          "registration then explicit login before workspace; monetary wallet recharge",
           "bundled logo and restored navigation/action icons",
           "all page images decode and compact layout has no horizontal overflow",
           "vinyl pause/resume and system reduced-motion preference",

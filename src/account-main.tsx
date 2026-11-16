@@ -1,10 +1,10 @@
 import { createRoot } from "react-dom/client";
-import { SubscriptionPage } from "./SubscriptionPage";
+import { WalletPage } from "./WalletPage";
 import "./style.css";
 import { PlatformGate } from "./PlatformAuth";
 
 createRoot(document.getElementById("root")!).render(
   <PlatformGate>
-    <SubscriptionPage />
+    <WalletPage />
   </PlatformGate>,
 );

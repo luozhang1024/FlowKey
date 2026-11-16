@@ -18,6 +18,7 @@ from .db import Database
 from .default_plans import seed_plans
 from .payments import ManualPayment, SandboxPayment, verify_sandbox
 from .security import digest, hash_password, now, uid, verify_password, verify_totp
+from .gateway import grant_wallet, install_gateway, wallet_balance, convert_legacy_credits
 
 
 class StrictModel(BaseModel):
@@ -128,11 +129,14 @@ def active_subscription(db, user_id):
                       (user_id, now(), now())).fetchone()
 
 
-def grant_order(db, order_id):
+def grant_order(db, order_id, monetary=False):
     order = db.execute('SELECT * FROM orders WHERE id=?', (order_id,)).fetchone()
     if not order or order['status'] != 'paid_pending_grant':
         return
     plan = json.loads(order['snapshot'])
+    if plan['kind'] == 'wallet':
+        grant_wallet(db, order)
+        return
     user_id, starts = order['user_id'], now()
     # A fixed-duration purchase adds credits immediately; expiry extends on same-version renewal.
     # Cross-plan upgrades/proration are deliberately rejected before payment until rules exist.
@@ -156,6 +160,8 @@ def grant_order(db, order_id):
         (user_id,lot_id,order_id,kind,amount,reference,created_at) VALUES (?,?,?,'grant',?,?,?)''',
                (user_id, lot_id, order_id, plan['credits'], f'grant:{order_id}', now()))
     db.execute("UPDATE orders SET status='paid' WHERE id=?", (order_id,))
+    if monetary:
+        convert_legacy_credits(db, order_id)
 
 
 def record_payment(db, order_id, channel, transaction_id, amount_cents, currency):
@@ -190,7 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Payments already persisted before a crash are safe to retry on every startup.
         with database.connect() as db:
             for row in db.execute("SELECT id FROM orders WHERE status='paid_pending_grant'").fetchall():
-                grant_order(db, row['id'])
+                grant_order(db, row['id'], settings.billing_mode == 'wallet')
         yield
 
     app = FastAPI(title='Edge Switch Platform', version='0.1.0', lifespan=lifespan)
@@ -205,7 +211,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body = bytearray()
         async for chunk in request.stream():
             body.extend(chunk)
-            if len(body) > 65536:
+            if len(body) > (2 * 1024 * 1024 if request.url.path.startswith('/v1/') else 65536):
                 return JSONResponse({'detail': '请求过大'}, status_code=413)
         request._body = bytes(body)
         response = await call_next(request)
@@ -274,7 +280,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get('/health')
     def health():
-        return {'status': 'ok', 'stage': 'A', 'gateway_available': False}
+        return {'status': 'ok', 'stage': 'B', 'gateway_available': True}
 
     @app.get('/auth/config')
     def auth_config():
@@ -450,6 +456,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get('/plans')
     def plans():
+        if settings.billing_mode == 'wallet':
+            return []
         with database.connect() as db:
             return [plan_json(r) for r in db.execute('SELECT * FROM plans WHERE published=1 ORDER BY price_cents')]
 
@@ -465,8 +473,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             info = dict(sub) if sub else None
             if info:
                 info['entitlements'] = json.loads(info['entitlements'])
-            return {'subscription': info, 'balance': balance, 'usage': {'workspaces': workspace_count, 'prompt_groups': prompt_count},
-                    'gateway_available': False, 'auto_renew': False}
+            return {'billing_mode': settings.billing_mode, 'subscription': info, 'balance': balance, 'usage': {'workspaces': workspace_count, 'prompt_groups': prompt_count},
+                    'gateway_available': settings.billing_mode == 'wallet', 'auto_renew': False}
 
     @app.get('/ledger')
     def ledger(before: int = 9223372036854775807, user=Depends(current_user)):
@@ -484,6 +492,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post('/orders', status_code=201)
     def create_order(body: OrderInput, user=Depends(current_user)):
+        if settings.billing_mode == 'wallet':
+            raise HTTPException(410, '平台已改为余额计费，请使用余额充值入口；历史订单仍可查询')
         rate_limit('order:' + user['id'], 30)
         if body.channel == 'sandbox' and not settings.sandbox_secret:
             raise HTTPException(400, '支付沙箱未启用')
@@ -549,7 +559,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             row = owned_order(db, order_id, user)
             if row['status'] == 'pending' and row['expires_at'] <= now():
                 db.execute("UPDATE orders SET status='cancelled' WHERE id=?", (order_id,))
-            grant_order(db, order_id)
+            grant_order(db, order_id, settings.billing_mode == 'wallet')
             return order_json(owned_order(db, order_id, user))
 
     @app.post('/orders/{order_id}/cancel')
@@ -568,7 +578,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             record_payment(db, event['order_id'], 'sandbox', event['transaction_id'], event['amount_cents'], event['currency'])
         # Separate committed payment receipt from the atomic grant; a crash is recoverable.
         with database.connect() as db:
-            grant_order(db, event['order_id'])
+            grant_order(db, event['order_id'], settings.billing_mode == 'wallet')
         return {'ok': True}
 
     @app.post('/entitlements/reserve')
@@ -576,9 +586,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # One transaction checks both global quotas, including concurrent installations.
         with database.connect() as db:
             sub = active_subscription(db, user['id'])
-            if not sub:
+            if not sub and settings.billing_mode != 'wallet':
                 raise HTTPException(403, '请先开通有效套餐再新增工作环境或提示词组')
-            limits = json.loads(sub['entitlements'])
+            limits = json.loads(sub['entitlements']) if settings.billing_mode != 'wallet' else {'workspaces': 10000, 'prompt_groups': 10000}
             created = {}
             for table, resources, label in [('workspaces', body.workspaces, '工作环境'), ('prompt_groups', body.prompt_groups, '提示词组')]:
                 incoming = {item.id: item for item in resources}
@@ -619,7 +629,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return dict(existing)
             sub = active_subscription(db, user['id'])
             count = db.execute('SELECT COUNT(*) FROM workspaces WHERE user_id=?', (user['id'],)).fetchone()[0]
-            if not sub or count >= json.loads(sub['entitlements'])['workspaces']:
+            if settings.billing_mode != 'wallet' and (not sub or count >= json.loads(sub['entitlements'])['workspaces']):
                 raise HTTPException(403, '套餐未生效或已达到工作环境上限')
             db.execute('INSERT INTO workspaces VALUES (?,?,?,?,?)', (body.id, user['id'], body.name, body.kind, now()))
             return body.model_dump()
@@ -634,6 +644,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_overview(user=Depends(admin_reader)):
         with database.connect() as db:
             return {
+                'wallet_spent': db.execute('SELECT COALESCE(SUM(cost),0) FROM model_requests').fetchone()[0],
+                'total_tokens': db.execute('SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM model_requests').fetchone()[0],
                 'users': db.execute('SELECT COUNT(*) FROM users').fetchone()[0],
                 'active_subscriptions': db.execute('SELECT COUNT(DISTINCT user_id) FROM subscriptions WHERE revoked_at IS NULL AND expires_at>?', (now(),)).fetchone()[0],
                 'pending_orders': db.execute("SELECT COUNT(*) FROM orders WHERE status='pending' AND expires_at>?", (now(),)).fetchone()[0],
@@ -641,7 +653,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 'revenue_cents': db.execute('SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE refund_reference IS NULL').fetchone()[0],
                 'published_plans': db.execute('SELECT COUNT(*) FROM plans WHERE published=1').fetchone()[0],
                 'admin_mfa_required': settings.admin_mfa_required,
-                'gateway_available': False,
+                'gateway_available': settings.billing_mode == 'wallet',
             }
 
     @app.get('/admin/users')
@@ -666,7 +678,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             balance = db.execute('''SELECT COALESCE(SUM(e.amount),0) FROM ledger_entries e
                 JOIN credit_lots l ON l.id=e.lot_id WHERE e.user_id=? AND l.starts_at<=? AND l.expires_at>?''',
                                  (user_id, now(), now())).fetchone()[0]
-            return {'user': dict(member), 'subscription': info, 'balance': balance,
+            return {'user': dict(member), 'subscription': info, 'balance': wallet_balance(db, user_id) if settings.billing_mode == 'wallet' else balance, 'balance_unit': 'micros' if settings.billing_mode == 'wallet' else 'credits',
                     'orders': [order_json(r) for r in db.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 100', (user_id,))],
                     'devices': [dict(r) for r in db.execute('SELECT id,name,created_at,revoked_at FROM devices WHERE user_id=? ORDER BY created_at DESC,id', (user_id,))],
                     'workspaces': [dict(r) for r in db.execute('SELECT id,name,kind,created_at FROM workspaces WHERE user_id=? ORDER BY created_at DESC,id', (user_id,))]}
@@ -702,6 +714,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post('/admin/plans', status_code=201)
     def add_plan(body: PlanInput, user=Depends(admin)):
+        if settings.billing_mode == 'wallet':
+            raise HTTPException(410, '已取消套餐销售，请使用模型计价与余额充值')
         with database.connect() as db:
             plan_id = uid()
             db.execute('INSERT INTO plans VALUES (?,?,?,?,?,?,?,?,0,?)',
@@ -712,6 +726,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post('/admin/plans/{plan_id}/publish')
     def publish(plan_id: str, body: Publication, user=Depends(admin)):
+        if settings.billing_mode == 'wallet':
+            raise HTTPException(410, '已取消套餐销售，请使用余额充值')
         with database.connect() as db:
             plan = db.execute('SELECT * FROM plans WHERE id=?', (plan_id,)).fetchone()
             if not plan:
@@ -735,7 +751,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             record_payment(db, order_id, 'manual', body.transaction_id, body.amount_cents, body.currency)
             audit(db, user, 'payment.confirm', order_id)
         with database.connect() as db:
-            grant_order(db, order_id)
+            grant_order(db, order_id, settings.billing_mode == 'wallet')
             return order_json(db.execute('SELECT * FROM orders WHERE id=?', (order_id,)).fetchone())
 
     @app.post('/admin/orders/{order_id}/retry-grant')
@@ -748,7 +764,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if not db.execute('SELECT 1 FROM payments WHERE order_id=?', (order_id,)).fetchone():
                     raise HTTPException(409, '订单尚未验证到账')
                 db.execute("UPDATE orders SET status='paid_pending_grant' WHERE id=?", (order_id,))
-            grant_order(db, order_id)
+            grant_order(db, order_id, settings.billing_mode == 'wallet')
             audit(db, user, 'grant.retry', order_id)
             return order_json(db.execute('SELECT * FROM orders WHERE id=?', (order_id,)).fetchone())
 
@@ -765,6 +781,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if payment['refund_reference'] != body.reference:
                     raise HTTPException(409, '已登记其他退款流水')
                 return {'ok': True}
+            if json.loads(order['snapshot'])['kind'] == 'wallet':
+                from .gateway import wallet_summary
+                amount = json.loads(order['snapshot'])['price_cents'] * 10000
+                available = wallet_summary(db, order['user_id'])['available_micros']
+                if order['status'] != 'paid' or available < amount:
+                    raise HTTPException(409, '余额已消费或存在冻结金额，请先核算后退款')
+                db.execute("INSERT INTO wallet_entries(user_id,amount,kind,reference,created_at) VALUES (?,?,'refund',?,?)",
+                           (order['user_id'], -amount, 'refund:' + order_id, now()))
             lot = db.execute('SELECT * FROM credit_lots WHERE order_id=?', (order_id,)).fetchone()
             if lot:
                 consumed = db.execute("SELECT COUNT(*) FROM ledger_entries WHERE lot_id=? AND kind!='grant'", (lot['id'],)).fetchone()[0]
@@ -789,6 +813,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with database.connect() as db:
             return [dict(r) for r in db.execute('SELECT a.*,u.email FROM audit_logs a JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200')]
 
+    install_gateway(app, database, settings, current_user, admin_reader, admin, audit,
+                    payment_settings, order_json, rate_limit)
     return app
 
 

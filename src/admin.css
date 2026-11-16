@@ -1002,3 +1002,41 @@
     align-items: flex-start;
   }
 }
+
+.gateway-admin-note {
+  padding: 12px 20px;
+  color: var(--ad-muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.gateway-model-modal {
+  padding: 24px;
+  max-height: 90vh;
+  overflow: auto;
+  width: min(820px, 95vw);
+}
+.gateway-model-modal > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.gateway-model-modal .ad-form-grid {
+  gap: 16px;
+}
+.gateway-admin td small {
+  display: block;
+  color: var(--ad-muted);
+  font-size: 11px;
+}
+.advanced-model-config {
+  margin-top: 28px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.advanced-model-config > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 18px;
+}

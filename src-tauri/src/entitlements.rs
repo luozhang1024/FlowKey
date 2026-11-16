@@ -13,6 +13,9 @@ pub struct Auth {
     client_id: String,
 }
 impl Auth {
+    pub fn base_url(&self) -> &str {
+        self.base_url.trim_end_matches('/')
+    }
     pub fn required(value: Option<Self>) -> Result<Self, String> {
         let auth = value.ok_or("请登录平台账号后再管理套餐资源")?;
         let url = reqwest::Url::parse(&auth.base_url).map_err(|_| "平台地址无效")?;
@@ -178,6 +181,12 @@ pub async fn reserve(
     let summary = auth
         .request(reqwest::Method::GET, "/subscription", None)
         .await?;
+    if summary["billing_mode"] == "wallet" {
+        return Ok(Reservation {
+            auth,
+            created: json!({"workspaces":[],"prompt_groups":[]}),
+        });
+    }
     let limit = summary["subscription"]["entitlements"][kind]
         .as_u64()
         .ok_or("请先开通有效套餐再新增工作环境或提示词组")?;

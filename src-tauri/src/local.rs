@@ -5,12 +5,12 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[cfg(windows)]
-struct DeviceJob(windows_sys::Win32::Foundation::HANDLE);
+pub(crate) struct DeviceJob(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]
 unsafe impl Send for DeviceJob {}
 #[cfg(windows)]
 impl DeviceJob {
-    fn attach(child: &tokio::process::Child) -> Result<Self, String> {
+    pub(crate) fn attach(child: &tokio::process::Child) -> Result<Self, String> {
         use windows_sys::Win32::System::JobObjects::*;
         unsafe {
             let job = Self(CreateJobObjectW(std::ptr::null(), std::ptr::null()));
@@ -122,7 +122,7 @@ pub(crate) async fn stream_command(
         .map_err(|_| format!("{label}超时，请刷新检查状态"))?
 }
 
-fn powershell(script: &str) -> tokio::process::Command {
+pub(crate) fn powershell(script: &str) -> tokio::process::Command {
     let script = format!("$env:PATH=[Environment]::GetEnvironmentVariable('Path','User')+';'+[Environment]::GetEnvironmentVariable('Path','Machine')+';'+$env:PATH; {script}");
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut c = transport::command("powershell.exe");

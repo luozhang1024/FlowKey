@@ -4,6 +4,8 @@ import os
 
 @dataclass
 class Settings:
+    billing_mode: str = field(default_factory=lambda: os.getenv('EDGE_BILLING_MODE', 'wallet'))
+    encryption_key: str = field(default_factory=lambda: os.getenv('EDGE_ENCRYPTION_KEY', ''))
     database: str = field(default_factory=lambda: os.getenv('EDGE_DATABASE', 'backend/data/platform.sqlite3'))
     origins: list[str] = field(default_factory=lambda: os.getenv(
         'EDGE_ORIGINS', 'http://127.0.0.1:1420,http://localhost:1420,tauri://localhost,http://tauri.localhost,https://tauri.localhost'

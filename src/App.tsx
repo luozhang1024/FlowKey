@@ -31,7 +31,6 @@ import {
 } from "./types";
 import "./style.css";
 import "./studio.css";
-import { ModelServices } from "./ModelServices";
 import { ProviderPage } from "./ProviderPage";
 import { OfficialProviderEditor } from "./OfficialProviderEditor";
 import { ServiceEditor } from "./ServiceEditor";
@@ -44,7 +43,8 @@ import { ToolInstallation } from "./ToolInstallation";
 import { PromptGroups } from "./PromptGroups";
 import { SkillsPage } from "./SkillsPage";
 import { SessionCenter } from "./SessionCenter";
-import { SubscriptionPage } from "./SubscriptionPage";
+import { WalletPage } from "./WalletPage";
+import { ChatPage } from "./ChatPage";
 import { ActionIcon } from "./ActionIcon";
 import { tools } from "./catalog";
 import { ToolId } from "./types";
@@ -53,9 +53,9 @@ import { ordered, moveItem } from "./listOrder";
 const navigation = [
   {
     id: "subscription",
-    label: "我的订阅",
+    label: "我的余额",
     icon: "",
-    description: "管理平台账号、套餐与 API 积分。",
+    description: "充值余额，查看服务器用量账单。",
   },
   {
     id: "connect",
@@ -67,7 +67,7 @@ const navigation = [
     id: "models",
     label: "模型服务",
     icon: modelIcon,
-    description: "管理 API 与官方账号，随时切换所需模型。",
+    description: "选择 Codex、DeepSeek 或 Claude Code，在窗口内直接对话。",
   },
   {
     id: "auth",
@@ -195,6 +195,10 @@ export function App() {
     } finally {
       refreshInFlight.current = false;
     }
+  }, []);
+  useEffect(() => {
+    if ("__TAURI_INTERNALS__" in window)
+      void invoke("prepare_chat_tools").catch(() => {});
   }, []);
   useEffect(() => {
     void load();
@@ -414,7 +418,7 @@ export function App() {
             onClick={() => setTab("subscription")}
           >
             <ActionIcon name="login" />
-            {t("我的订阅")}
+            {t("我的余额")}
           </button>
           <label>
             <select
@@ -586,15 +590,7 @@ export function App() {
                   )}
                 </>
               )}
-              {tab === "subscription" && (
-                <SubscriptionPage
-                  environment={{
-                    id: current.id,
-                    name: current.name,
-                    kind: current.kind || "ssh",
-                  }}
-                />
-              )}
+              {tab === "subscription" && <WalletPage />}
               {tab === "skills" && (
                 <SkillsPage
                   key={current.id}
@@ -610,11 +606,17 @@ export function App() {
                 />
               )}
               {tab === "usage" && (
-                <UsagePage
-                  key={current.id}
-                  profileId={current.id}
-                  environment={current.name}
-                />
+                <>
+                  <WalletPage initialTab="usage" />
+                  <details>
+                    <summary>本地工具日志参考（不作为平台扣费依据）</summary>
+                    <UsagePage
+                      key={current.id}
+                      profileId={current.id}
+                      environment={current.name}
+                    />
+                  </details>
+                </>
               )}
               {tab === "sessions" && (
                 <SessionCenter
@@ -893,35 +895,12 @@ export function App() {
                 </section>
               )}
               {tab === "models" && (
-                <>
-                  {current.kind === "local" && (
-                    <p role="note">
-                      {t(
-                        "本机工具沿用 Windows 配置；可在工具安装页安装，在授权中心登录，在此管理已识别的 Codex 供应商。",
-                      )}
-                    </p>
-                  )}
-                  <ModelServices
-                    data={data}
-                    current={current}
-                    tool={modelTool}
-                    busy={busy}
-                    onTool={setModelTool}
-                    command={command}
-                    run={run}
-                    remove={remove}
-                    onEdit={(entry) => {
-                      setService(entry);
-                    }}
-                    onOfficial={(entry) => {
-                      setOfficial(entry);
-                    }}
-                    onAuthenticate={() => {
-                      setCheckOnOpen(false);
-                      setTab("auth");
-                    }}
-                  />
-                </>
+                <ChatPage
+                  key={current.id}
+                  profile={current}
+                  profiles={data.profiles}
+                  onWallet={() => setTab("subscription")}
+                />
               )}
             </div>
           </div>
