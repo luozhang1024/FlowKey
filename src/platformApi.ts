@@ -123,6 +123,27 @@ export function platformUrl(value: string): string {
   return url.href.replace(/\/$/, "");
 }
 
+export const productionPlatformUrl =
+  "https://qmb3568.tail1f3c61.ts.net:8443/api";
+
+export function resolvePlatformUrl(
+  stored: string | null,
+  explicit: boolean,
+  development: boolean,
+  configured?: string,
+) {
+  const fallback =
+    configured ||
+    (development ? "http://127.0.0.1:8090" : productionPlatformUrl);
+  // Migrate the old shipping defaults once. New explicit connections remain respected.
+  const legacy = /^http:\/\/(127\.0\.0\.1|localhost):809[01]\/?$/.test(
+    stored || "",
+  );
+  return platformUrl(
+    stored && (development || explicit || !legacy) ? stored : fallback,
+  );
+}
+
 // Tokens live only in memory. Only the public service URL and a non-secret device key persist.
 function initialUrl() {
   // Published web pages use their own reverse-proxied API, including changing tunnel domains.
@@ -135,13 +156,18 @@ function initialUrl() {
     return window.location.origin + "/api";
   }
   try {
-    return platformUrl(
-      window.localStorage.getItem("edge-platform-url") ||
-        import.meta.env.VITE_PLATFORM_API_URL ||
-        "http://127.0.0.1:8090",
+    const resolved = resolvePlatformUrl(
+      window.localStorage.getItem("edge-platform-url"),
+      window.localStorage.getItem("edge-platform-url-custom") === "true",
+      import.meta.env.DEV,
+      import.meta.env.VITE_PLATFORM_API_URL,
     );
+    window.localStorage.setItem("edge-platform-url", resolved);
+    return resolved;
   } catch {
-    return "http://127.0.0.1:8090";
+    return import.meta.env.DEV
+      ? "http://127.0.0.1:8090"
+      : productionPlatformUrl;
   }
 }
 export let platform = new PlatformApi(initialUrl());
@@ -152,6 +178,7 @@ export function configurePlatform(url: string) {
   notifySession();
   try {
     window.localStorage.setItem("edge-platform-url", base);
+    window.localStorage.setItem("edge-platform-url-custom", "true");
   } catch {
     /* Storage may be disabled; the URL still applies to this session. */
   }

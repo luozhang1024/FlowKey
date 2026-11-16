@@ -599,6 +599,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                   AND s.expires_at>? ORDER BY s.expires_at DESC LIMIT 1) AS subscription
                 FROM users u ORDER BY u.created_at DESC,u.id LIMIT 200''', (now(),))]
 
+    @app.get('/admin/users/{user_id}')
+    def admin_user_detail(user_id: str, user=Depends(admin_reader)):
+        with database.connect() as db:
+            member = db.execute('SELECT id,email,role,created_at FROM users WHERE id=?', (user_id,)).fetchone()
+            if not member:
+                raise HTTPException(404, '用户不存在')
+            sub = active_subscription(db, user_id)
+            info = dict(sub) if sub else None
+            if info:
+                info['entitlements'] = json.loads(info['entitlements'])
+            balance = db.execute('''SELECT COALESCE(SUM(e.amount),0) FROM ledger_entries e
+                JOIN credit_lots l ON l.id=e.lot_id WHERE e.user_id=? AND l.starts_at<=? AND l.expires_at>?''',
+                                 (user_id, now(), now())).fetchone()[0]
+            return {'user': dict(member), 'subscription': info, 'balance': balance,
+                    'orders': [order_json(r) for r in db.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 100', (user_id,))],
+                    'devices': [dict(r) for r in db.execute('SELECT id,name,created_at,revoked_at FROM devices WHERE user_id=? ORDER BY created_at DESC,id', (user_id,))],
+                    'workspaces': [dict(r) for r in db.execute('SELECT id,name,kind,created_at FROM workspaces WHERE user_id=? ORDER BY created_at DESC,id', (user_id,))]}
+
     @app.get('/admin/plans')
     def admin_plans(user=Depends(admin_reader)):
         with database.connect() as db:

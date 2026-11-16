@@ -412,3 +412,27 @@ def test_bundled_qr_files_and_alipay_checkout(platform):
     assert result.json()['checkout']['method'] == 'alipay'
     assert client.post('/orders', headers=auth(user), json=body).json()['id'] == result.json()['id']
     assert client.post('/orders', headers=auth(user), json={**body, 'manual_method': 'wechat'}).status_code == 409
+
+
+def test_admin_user_detail_has_orders_devices_and_no_credentials(platform):
+    app, client, _, admin, user, _ = platform
+    user_id = client.get('/me', headers=auth(user)).json()['id']
+    plan = publish(platform)
+    purchase = order(platform, plan)
+    assert confirm(platform, purchase).status_code == 200
+    path = '/admin/users/' + user_id
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=auth(user)).status_code == 403
+    assert client.get('/admin/users/unknown', headers=auth(admin)).status_code == 404
+    result = client.get(path, headers=auth(admin)).json()
+    assert set(result['user']) == {'id', 'email', 'role', 'created_at'}
+    assert result['user']['email'] == 'user@example.test'
+    assert result['subscription']['name'] == 'Plus'
+    assert result['balance'] == 1000
+    assert result['orders'][0]['id'] == purchase['id']
+    assert result['orders'][0]['status'] == 'paid'
+    assert len(result['devices']) == 1
+    assert set(result['devices'][0]) == {'id', 'name', 'created_at', 'revoked_at'}
+    serialized = json.dumps(result)
+    for secret in ('password', 'access_hash', 'refresh_hash', 'client_key', user['access_token']):
+        assert secret not in serialized

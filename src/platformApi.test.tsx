@@ -1,7 +1,30 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { PlatformApi } from "./platformApi";
+import {
+  PlatformApi,
+  productionPlatformUrl,
+  resolvePlatformUrl,
+} from "./platformApi";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("正式客户端使用板卡平台并迁移旧本机默认地址", () => {
+  expect(resolvePlatformUrl(null, false, false)).toBe(productionPlatformUrl);
+  expect(resolvePlatformUrl("http://127.0.0.1:8090", false, false)).toBe(
+    productionPlatformUrl,
+  );
+  expect(resolvePlatformUrl("http://localhost:8091", false, false)).toBe(
+    productionPlatformUrl,
+  );
+  expect(resolvePlatformUrl("http://127.0.0.1:8090", true, false)).toBe(
+    "http://127.0.0.1:8090",
+  );
+  expect(resolvePlatformUrl("http://127.0.0.1:8090", false, true)).toBe(
+    "http://127.0.0.1:8090",
+  );
+  expect(resolvePlatformUrl("https://custom.example/api", false, false)).toBe(
+    "https://custom.example/api",
+  );
+});
 
 it("网关在服务重启期间返回 HTML 时显示可理解的重试提示", async () => {
   vi.stubGlobal(

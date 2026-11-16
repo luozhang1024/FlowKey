@@ -66,6 +66,16 @@ const statusLabels: Record<string, string> = {
   manual_review: "待人工对账",
 };
 const tierNames = ["Plus", "Pro", "Max"];
+const sortedPlans = (catalog: Plan[]) =>
+  [...catalog].sort((a, b) => {
+    const rank = (plan: Plan) => {
+      const index = tierNames.findIndex(
+        (name) => name.toLowerCase() === plan.name.toLowerCase(),
+      );
+      return index < 0 ? 3 : index;
+    };
+    return rank(a) - rank(b);
+  });
 
 export function SubscriptionPage({
   environment,
@@ -91,6 +101,7 @@ export function SubscriptionPage({
   const [manualMethod, setManualMethod] = useState("wechat");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [catalogError, setCatalogError] = useState("");
   async function load() {
     const [me, sub, purchases, bound, ledger, spaces, catalog] =
       await Promise.all([
@@ -108,17 +119,8 @@ export function SubscriptionPage({
     setDevices(bound);
     setEntries(ledger);
     setWorkspaces(spaces);
-    setPlans(
-      [...catalog].sort((a, b) => {
-        const rank = (p: Plan) => {
-          const i = tierNames.findIndex(
-            (n) => n.toLowerCase() === p.name.toLowerCase(),
-          );
-          return i < 0 ? 3 : i;
-        };
-        return rank(a) - rank(b);
-      }),
-    );
+    setPlans(sortedPlans(catalog));
+    setCatalogError("");
   }
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -143,6 +145,39 @@ export function SubscriptionPage({
       await readConfig();
       await load();
     });
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    let pending = false;
+    const update = async () => {
+      if (pending || document.visibilityState === "hidden") return;
+      pending = true;
+      try {
+        const catalog = await platform.request<Plan[]>("/plans");
+        if (live) {
+          setPlans(sortedPlans(catalog));
+          setCatalogError("");
+        }
+      } catch {
+        if (live)
+          setCatalogError("套餐更新失败，当前显示上次价格。请刷新后再购买。");
+      } finally {
+        pending = false;
+      }
+    };
+    const refresh = () => {
+      void update();
+    };
+    const timer = setInterval(refresh, 15000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, []);
 
   useEffect(() => {
@@ -286,6 +321,12 @@ export function SubscriptionPage({
           )}
           <div className="subscription-panel">
             <h2>{t("购买套餐 / 积分包")}</h2>
+            <p>{t("套餐价格自动同步；已有订单保留下单时价格。")}</p>
+            {catalogError && (
+              <p role="status" className="subscription-error">
+                {catalogError}
+              </p>
+            )}
             <label>
               {t("支付方式")}
               <select
@@ -357,6 +398,13 @@ export function SubscriptionPage({
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
+                        const catalog =
+                          await platform.request<Plan[]>("/plans");
+                        setPlans(sortedPlans(catalog));
+                        if (!catalog.some((current) => current.id === plan.id))
+                          throw new Error(
+                            "套餐价格或权益已更新，请确认最新套餐后重新下单。",
+                          );
                         const order = await platform.request<Order>(
                           "/orders",
                           "POST",

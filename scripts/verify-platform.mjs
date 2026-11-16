@@ -138,20 +138,6 @@ try {
   await expect
     .poll(() => alipay.evaluate((img) => img.naturalWidth))
     .toBeGreaterThan(0);
-  // Adjust the default Plus price by publishing a new version. Old purchases retain snapshots.
-  await admin.getByRole("button", { name: "套餐管理", exact: true }).click();
-  await admin
-    .locator("tbody tr")
-    .filter({ hasText: "Plus" })
-    .getByRole("button", { name: "编辑套餐" })
-    .click();
-  await admin.getByLabel("价格（元）", { exact: true }).fill("39.00");
-  await admin.getByRole("button", { name: "保存并上架" }).click();
-  await expect(admin.getByRole("status")).toContainText("套餐已保存并上架");
-  await expect(
-    admin.locator("tbody tr").filter({ hasText: "¥39.00" }),
-  ).toContainText("销售中");
-
   await user.goto(`http://127.0.0.1:${webPort}/account.html`);
   await expect(
     user.getByRole("heading", { name: "创建你的账号" }),
@@ -177,6 +163,22 @@ try {
     await expect(
       user.getByRole("button", { name: `订阅 ${tier}`, exact: true }),
     ).toBeVisible();
+  const plusCard = user
+    .locator(".subscription-plan")
+    .filter({ has: user.getByRole("heading", { name: "Plus", exact: true }) });
+  await expect(plusCard).toContainText("¥29.00");
+  // Change pricing while the customer's existing page stays open.
+  await admin.getByRole("button", { name: "套餐管理", exact: true }).click();
+  await admin
+    .locator("tbody tr")
+    .filter({ hasText: "Plus" })
+    .getByRole("button", { name: "编辑套餐" })
+    .click();
+  await admin.getByLabel("价格（元）", { exact: true }).fill("39.00");
+  await admin.getByRole("button", { name: "保存并上架" }).click();
+  await expect(admin.getByRole("status")).toContainText("套餐已保存并上架");
+  await user.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(plusCard).toContainText("¥39.00");
   await user.screenshot({
     path: join(output, "three-subscription-tiers.png"),
     fullPage: true,
@@ -189,6 +191,18 @@ try {
     fullPage: true,
   });
 
+  await admin.getByRole("button", { name: "用户管理", exact: true }).click();
+  await admin
+    .locator("tbody tr")
+    .filter({ hasText: "friend@example.test" })
+    .getByRole("button", { name: "查看详情" })
+    .click();
+  const detail = admin.getByRole("dialog", { name: "用户详情", exact: true });
+  await expect(detail).toContainText("friend@example.test");
+  await expect(detail).toContainText(orderId);
+  await expect(detail).toContainText("¥39.00");
+  await expect(detail).toContainText("登录设备");
+  await admin.getByRole("button", { name: "关闭用户详情" }).click();
   await admin.getByRole("button", { name: "订单管理", exact: true }).click();
   await admin.getByRole("button", { name: "刷新数据" }).click();
   await admin

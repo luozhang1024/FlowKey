@@ -46,6 +46,19 @@ interface Audit {
   target: string;
   created_at: number;
 }
+interface UserDetail {
+  user: Pick<User, "id" | "email" | "role" | "created_at">;
+  subscription: { name: string; expires_at: number } | null;
+  balance: number;
+  orders: Order[];
+  devices: {
+    id: string;
+    name: string;
+    created_at: number;
+    revoked_at: number | null;
+  }[];
+  workspaces: { id: string; name: string; kind: string; created_at: number }[];
+}
 interface Overview {
   users: number;
   active_subscriptions: number;
@@ -161,6 +174,7 @@ export function AdminDashboard() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [editing, setEditing] = useState<Plan | null>(null);
+  const [userDetail, setUserDetail] = useState<UserDetail | null>(null);
   const [price, setPrice] = useState("29.00");
   const [publishNow, setPublishNow] = useState(true);
   const [orderAction, setOrderAction] = useState<{
@@ -203,7 +217,7 @@ export function AdminDashboard() {
     };
   }, []);
   useEffect(() => {
-    if (!editing && !orderAction) return;
+    if (!editing && !orderAction && !userDetail) return;
     const previous = document.activeElement as HTMLElement | null;
     const dialog = document.querySelector<HTMLElement>(".ad-modal");
     const focusable = () =>
@@ -217,6 +231,7 @@ export function AdminDashboard() {
       if (event.key === "Escape" && !busy) {
         setEditing(null);
         setOrderAction(null);
+        setUserDetail(null);
       }
       if (event.key === "Tab") {
         const list = focusable(),
@@ -236,7 +251,7 @@ export function AdminDashboard() {
       document.removeEventListener("keydown", keydown);
       previous?.focus();
     };
-  }, [!!editing, !!orderAction, busy]);
+  }, [!!editing, !!orderAction, !!userDetail, busy]);
   async function run(action: () => Promise<void>, success = "操作已保存") {
     setBusy(true);
     setError("");
@@ -258,6 +273,11 @@ export function AdminDashboard() {
     setQuery("");
     setFilter("all");
     setNotice("");
+    if (id === "users")
+      void run(async () => {
+        const members = await platform.request<User[]>("/admin/users");
+        setUsers(members);
+      }, "");
   }
   function edit(plan: Plan) {
     setEditing({ ...plan, entitlements: { ...plan.entitlements } });
@@ -545,6 +565,14 @@ export function AdminDashboard() {
                         <p>{title}</p>
                         <strong>{value}</strong>
                         <small>{hint}</small>
+                        {i === 0 && (
+                          <button
+                            className="ad-stat-link"
+                            onClick={() => go("users")}
+                          >
+                            查看注册用户 →
+                          </button>
+                        )}
                       </article>
                     ))}
                   </div>
@@ -917,12 +945,16 @@ export function AdminDashboard() {
                             <th>当前订阅</th>
                             <th>工作环境</th>
                             <th>注册时间</th>
+                            <th>操作</th>
                           </tr>
                         </thead>
                         <tbody>
                           {matchingUsers.map((u) => (
                             <tr key={u.id}>
-                              <td className="ad-strong">{u.email}</td>
+                              <td className="ad-strong">
+                                {u.email}
+                                <small className="ad-mono">{u.id}</small>
+                              </td>
                               <td>
                                 <Badge
                                   value={
@@ -936,6 +968,24 @@ export function AdminDashboard() {
                               <td>{u.subscription || "未订阅"}</td>
                               <td>{u.workspaces} 个</td>
                               <td>{date(u.created_at)}</td>
+                              <td>
+                                <div className="ad-row-actions">
+                                  <button
+                                    disabled={actionsDisabled}
+                                    onClick={() =>
+                                      void run(async () => {
+                                        setUserDetail(
+                                          await platform.request<UserDetail>(
+                                            `/admin/users/${u.id}`,
+                                          ),
+                                        );
+                                      }, "")
+                                    }
+                                  >
+                                    查看详情
+                                  </button>
+                                </div>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -943,7 +993,8 @@ export function AdminDashboard() {
                     </div>
                   )}
                   <div className="ad-panel-foot">
-                    显示最近 200 位注册用户 · 共 {overview.users} 位用户
+                    显示最近 200 位注册用户 · 共 {overview.users}{" "}
+                    位用户。注册仅收集邮箱，未收集真实姓名或手机号。
                   </div>
                 </section>
               )}
@@ -988,6 +1039,143 @@ export function AdminDashboard() {
           </footer>
         </main>
       </div>
+      {userDetail && (
+        <div className="ad-modal-backdrop">
+          <section
+            className="ad-modal ad-user-detail"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-detail-title"
+          >
+            <header>
+              <div>
+                <h2 id="user-detail-title">用户详情</h2>
+                <p>{userDetail.user.email}</p>
+              </div>
+              <button
+                aria-label="关闭用户详情"
+                onClick={() => setUserDetail(null)}
+              >
+                ×
+              </button>
+            </header>
+            <div className="ad-user-detail-body">
+              <dl className="ad-user-fields">
+                <div>
+                  <dt>用户 ID</dt>
+                  <dd className="ad-mono">{userDetail.user.id}</dd>
+                </div>
+                <div>
+                  <dt>账号角色</dt>
+                  <dd>
+                    {userDetail.user.role === "admin" ? "管理员" : "普通用户"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>注册时间</dt>
+                  <dd>{date(userDetail.user.created_at)}</dd>
+                </div>
+                <div>
+                  <dt>当前订阅</dt>
+                  <dd>
+                    {userDetail.subscription
+                      ? `${userDetail.subscription.name} · ${date(userDetail.subscription.expires_at)} 到期`
+                      : "未订阅"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>可用积分</dt>
+                  <dd>{userDetail.balance.toLocaleString()}</dd>
+                </div>
+              </dl>
+              <h3>购买订单（最近 100 条）</h3>
+              {userDetail.orders.length ? (
+                <div className="ad-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>订单</th>
+                        <th>套餐</th>
+                        <th>金额</th>
+                        <th>状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {userDetail.orders.map((order) => (
+                        <tr key={order.id}>
+                          <td className="ad-mono">
+                            {order.id}
+                            <small>{date(order.created_at)}</small>
+                          </td>
+                          <td>{order.snapshot.name}</td>
+                          <td>{money(order.snapshot.price_cents)}</td>
+                          <td>
+                            <Badge value={order.status} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="ad-muted">该用户暂无订单</p>
+              )}
+              <h3>登录设备</h3>
+              {userDetail.devices.length ? (
+                <div className="ad-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>设备名称</th>
+                        <th>首次登记时间</th>
+                        <th>状态</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {userDetail.devices.map((device) => (
+                        <tr key={device.id}>
+                          <td>{device.name}</td>
+                          <td>{date(device.created_at)}</td>
+                          <td>{device.revoked_at ? "已撤销" : "已授权"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="ad-muted">暂无登记设备</p>
+              )}
+              <h3>工作环境</h3>
+              {userDetail.workspaces.length ? (
+                <div className="ad-table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>环境名称</th>
+                        <th>类型</th>
+                        <th>登记时间</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {userDetail.workspaces.map((workspace) => (
+                        <tr key={workspace.id}>
+                          <td>{workspace.name}</td>
+                          <td>
+                            {workspace.kind === "ssh" ? "远程 SSH" : "本地"}
+                          </td>
+                          <td>{date(workspace.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="ad-muted">暂无登记工作环境</p>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
       {editing && (
         <div className="ad-modal-backdrop">
           <section
