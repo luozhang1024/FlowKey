@@ -1,0 +1,175 @@
+// Browser acceptance with a mocked IPC boundary; native engine has separate real-process checks.
+import { chromium, expect } from "@playwright/test";
+import { createServer } from "vite";
+import { mkdir } from "node:fs/promises";
+const output = "build/flowkey-verification";
+await mkdir(output, { recursive: true });
+const server = await createServer({
+  server: { port: 1435, strictPort: true, host: "127.0.0.1" },
+});
+await server.listen();
+const browser = await chromium.launch({ channel: "msedge" });
+const context = await browser.newContext({
+  viewport: { width: 1320, height: 900 },
+});
+await context.addInitScript(() => {
+  const callbacks = new Map();
+  let count = 0;
+  const channelIndex = new Map();
+  const snapshot = JSON.parse(
+    sessionStorage.getItem("flowkey-fixture") || "null",
+  ) || {
+    activated: false,
+    models: ["gpt-6.1-sol", "gpt-5.4"],
+    conversations: [],
+    prompts: [],
+    version: "3.0.0-alpha.1",
+    runtimeVersion: "0.152.1",
+  };
+  const channel = (c, event) => {
+    const id = typeof c === "string" ? Number(c.split(":").at(-1)) : c.id;
+    const index = channelIndex.get(id) || 0;
+    channelIndex.set(id, index + 1);
+    callbacks.get(id)?.({ message: event, index });
+  };
+  window.__TAURI_INTERNALS__ = {
+    transformCallback(callback) {
+      const id = ++count;
+      callbacks.set(id, callback);
+      return id;
+    },
+    unregisterCallback(id) {
+      callbacks.delete(id);
+    },
+    metadata: {
+      currentWindow: { label: "main" },
+      currentWebview: { label: "main" },
+    },
+    async invoke(command, args = {}) {
+      if (command === "flow_initialize") {
+        channel(args.onEvent, { progress: 90, text: "离线组件已就绪" });
+        return { ready: true };
+      }
+      if (command === "flow_snapshot") return structuredClone(snapshot);
+      if (command === "flow_activate") {
+        if (args.card === "bad") throw "卡密格式不正确，请检查后重试";
+        snapshot.activated = true;
+        sessionStorage.setItem("flowkey-fixture", JSON.stringify(snapshot));
+        return { models: snapshot.models };
+      }
+      if (command === "flow_save") {
+        const list =
+          args.kind === "prompt" ? snapshot.prompts : snapshot.conversations;
+        const index = list.findIndex((x) => x.id === args.value.id);
+        if (index >= 0) list[index] = structuredClone(args.value);
+        else list.push(structuredClone(args.value));
+        sessionStorage.setItem("flowkey-fixture", JSON.stringify(snapshot));
+        return;
+      }
+      if (command === "flow_delete") {
+        snapshot[args.kind === "prompt" ? "prompts" : "conversations"] =
+          snapshot[args.kind === "prompt" ? "prompts" : "conversations"].filter(
+            (x) => x.id !== args.id,
+          );
+        return;
+      }
+      if (command === "flow_run") {
+        channel(args.onEvent, { kind: "thread", id: "fixture-thread" });
+        channel(args.onEvent, { kind: "status", text: "正在读取项目…" });
+        channel(args.onEvent, {
+          kind: "delta",
+          text: "已经梳理了项目结构。\n\n### 项目概览\n前端采用 React，桌面运行层采用 Rust。\n\n**建议下一步**\n- 先确认入口与模块边界\n- 再运行必要的验证\n\n```typescript\nconst workspace = 'FlowKey';\n```",
+        });
+        return {
+          threadId: "fixture-thread",
+          text: "已经梳理了项目结构。\n\n### 项目概览\n前端采用 React，桌面运行层采用 Rust。\n\n**建议下一步**\n- 先确认入口与模块边界\n- 再运行必要的验证\n\n```typescript\nconst workspace = 'FlowKey';\n```",
+        };
+      }
+      if (command === "flow_usage")
+        return [
+          {
+            model: "gpt-6.1-sol",
+            tasks: 3,
+            input: 2840,
+            output: 1275,
+            cached: 1200,
+            incomplete: 0,
+          },
+        ];
+      if (command === "flow_skills") return [];
+      if (command === "plugin:dialog|open") return null;
+      if (command === "plugin:dialog|message") return true;
+      return null;
+    },
+  };
+});
+const page = await context.newPage();
+try {
+  await page.goto("http://127.0.0.1:1435");
+  await expect(
+    page.getByRole("heading", { name: "让想法，变成现实。" }),
+  ).toBeVisible();
+  await page.screenshot({ path: `${output}/activation.png` });
+  await page.getByLabel("卡密", { exact: true }).fill("bad");
+  await page.getByRole("button", { name: "验证并开始使用" }).click();
+  await expect(page.getByRole("alert")).toContainText("卡密格式不正确");
+  await page
+    .getByLabel("卡密", { exact: true })
+    .fill("augenstern-fixture-only-not-real");
+  await page.getByRole("button", { name: "验证并开始使用" }).click();
+  await expect(
+    page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "关闭提示" }).click();
+  await page.screenshot({ path: `${output}/home.png` });
+  await page.getByLabel("输入消息").fill("帮我梳理项目结构");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await page.screenshot({ path: `${output}/conversation.png` });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "帮我梳理项目结构", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await page.getByRole("button", { name: "FlowKey 设置" }).click();
+  await expect(page.getByText("2,840", { exact: true })).toBeVisible();
+  await page.screenshot({ path: `${output}/statistics.png` });
+  await expect(page.getByRole("dialog")).not.toContainText("成本");
+  await page.getByRole("button", { name: "提示词管理", exact: true }).click();
+  await page.getByRole("button", { name: "新建提示词" }).click();
+  await page.getByLabel("提示词名称").fill("代码审查");
+  await page
+    .getByLabel("提示词内容")
+    .fill("请检查代码中的实际问题，并说明验证方法。");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByText("代码审查", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Skill 市场", exact: true }).click();
+  await expect(page.getByRole("button", { name: "导入 ZIP" })).toBeVisible();
+  await page.getByRole("button", { name: "通用与关于", exact: true }).click();
+  await page.getByLabel("外观", { exact: true }).selectOption("dark");
+  await page.screenshot({ path: `${output}/dark-settings.png` });
+  await page.getByRole("button", { name: "关闭设置" }).click();
+  await page.setViewportSize({ width: 900, height: 680 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    )
+    .toBe(true);
+  await page.screenshot({ path: `${output}/compact.png` });
+  console.log(
+    JSON.stringify({
+      result: "passed",
+      activation: true,
+      chat: true,
+      history_reload: true,
+      statistics: true,
+      prompts: true,
+      skills: true,
+      theme: true,
+      output,
+    }),
+  );
+} finally {
+  await browser.close();
+  await server.close();
+}

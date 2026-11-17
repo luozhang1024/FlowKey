@@ -1,7 +1,7 @@
 [package]
-name = "edge-switch-enterprise"
-version = "2.0.0-alpha.16"
-description = "Edge Switch Enterprise remote AI workbench"
+name = "flowkey"
+version = "3.0.0-alpha.1"
+description = "FlowKey AI desktop assistant"
 edition = "2021"
 license-file = "../LICENSE"
 

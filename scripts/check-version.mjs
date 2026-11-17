@@ -15,7 +15,7 @@ const versions = {
   "tauri.conf.json": tauri.version,
   "Cargo.toml": cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1],
   "Cargo.lock": cargoLock.match(
-    /\[\[package\]\]\s+name = "edge-switch-enterprise"\s+version = "([^"]+)"/,
+    /\[\[package\]\]\s+name = "flowkey"\s+version = "([^"]+)"/,
   )?.[1],
 };
 for (const [source, version] of Object.entries(versions)) {

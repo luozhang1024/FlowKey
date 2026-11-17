@@ -1,6 +1,6 @@
 {
-  "name": "edge-switch-enterprise",
-  "version": "2.0.0-alpha.16",
+  "name": "flowkey",
+  "version": "3.0.0-alpha.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,12 +9,14 @@
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri",
     "test": "vitest run",
-    "desktop:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop.ps1",
+    "desktop:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-flowkey.ps1",
     "test:desktop": "node scripts/smoke-desktop.mjs",
     "test:ui": "node scripts/verify-ui.mjs",
     "test:platform": "python -m pytest tests/test_platform.py -q",
     "test:platform:ui": "node scripts/verify-platform.mjs",
-    "format:check": "prettier --check src scripts package.json tsconfig.json vite.config.ts vitest.config.ts src-tauri/tauri.conf.json src-tauri/capabilities/main.json"
+    "format:check": "prettier --check src scripts package.json tsconfig.json vite.config.ts vitest.config.ts src-tauri/tauri.conf.json src-tauri/capabilities/main.json",
+    "test:flowkey": "python scripts/verify-flowkey-engine.py",
+    "test:flowkey:ui": "node scripts/verify-flowkey.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",

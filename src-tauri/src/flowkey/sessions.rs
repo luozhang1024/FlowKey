@@ -1,0 +1,354 @@
+use super::*;
+use std::collections::HashMap;
+use tauri::ipc::Channel;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    id: String,
+    thread_id: Option<String>,
+    model: String,
+    cwd: Option<String>,
+    text: String,
+    instructions: Option<String>,
+}
+
+#[tauri::command]
+pub fn flow_control(state: tauri::State<'_, FlowState>, message: Value) -> Result<(), String> {
+    state
+        .active
+        .lock()
+        .unwrap()
+        .as_ref()
+        .ok_or("当前没有运行中的任务")?
+        .send(message)
+        .map_err(|_| "任务已结束".into())
+}
+
+fn scrub(text: &str, secret: &str) -> String {
+    text.replace(secret, "[凭据已隐藏]")
+        .chars()
+        .take(6000)
+        .collect()
+}
+async fn write(input: &mut tokio::process::ChildStdin, value: Value) -> Result<(), String> {
+    let mut bytes = serde_json::to_vec(&value).map_err(err)?;
+    bytes.push(b'\n');
+    input
+        .write_all(&bytes)
+        .await
+        .map_err(|_| "无法向任务引擎发送指令".into())
+}
+
+#[tauri::command]
+pub async fn flow_run(
+    state: tauri::State<'_, FlowState>,
+    run: Run,
+    on_event: Channel<Value>,
+) -> Result<Value, String> {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let secret;
+    {
+        let _guard = state.mutation.lock().await;
+        if !valid_id(&run.id)
+            || run.text.trim().is_empty()
+            || run.text.len() > 200000
+            || run.model.len() > 200
+            || run.instructions.as_ref().is_some_and(|s| s.len() > 100000)
+        {
+            return Err("任务参数无效或内容过长".into());
+        }
+        if run.thread_id.as_ref().is_some_and(|id| !valid_id(id)) {
+            return Err("会话标识无效".into());
+        }
+        secret = key(&state)?;
+        let mut active = state.active.lock().unwrap();
+        if active.is_some() {
+            return Err("请先结束当前任务".into());
+        }
+        *active = Some(sender);
+    }
+    let result = execute(&state, &run, &secret, &on_event, &mut receiver).await;
+    state.active.lock().unwrap().take();
+    result
+}
+
+async fn execute(
+    state: &FlowState,
+    run: &Run,
+    secret: &str,
+    channel: &Channel<Value>,
+    controls: &mut mpsc::UnboundedReceiver<Value>,
+) -> Result<Value, String> {
+    let cwd = run
+        .cwd
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.root.join("workspace"));
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return Err("请选择有效的工作文件夹".into());
+    }
+    let cwd = fs::canonicalize(cwd).map_err(err)?;
+    let db = database(state)?;
+    db.execute("INSERT INTO usage(id,model,input,output,cached,complete,created) VALUES (?1,?2,0,0,0,0,?3)", params![run.id,run.model,chrono::Utc::now().timestamp()]).map_err(err)?;
+    drop(db);
+    let mut command = runtime::command(state);
+    command
+        .args(["app-server", "--stdio"])
+        .current_dir(&cwd)
+        .env("FLOWKEY_API_KEY", secret)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|_| "无法启动运行组件，请在设置中修复")?;
+    #[cfg(windows)]
+    let _job = crate::local::DeviceJob::attach(&child)?;
+    let mut stdin = child.stdin.take().ok_or("无法连接任务引擎")?;
+    let mut stdout = BufReader::new(child.stdout.take().ok_or("无法读取任务输出")?).lines();
+    let stderr = child.stderr.take().ok_or("无法读取任务状态")?;
+    let drain = tokio::spawn(async move {
+        let mut lines = BufReader::new(stderr).lines();
+        while matches!(lines.next_line().await, Ok(Some(_))) {}
+    });
+    write(&mut stdin,json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"FlowKey","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}})).await?;
+    let mut thread = run.thread_id.clone().unwrap_or_default();
+    let mut pending: HashMap<String, Value> = HashMap::new();
+    let mut answer = String::new();
+    let mut usage: Option<Value> = None;
+    let timeout = tokio::time::sleep(std::time::Duration::from_secs(1800));
+    tokio::pin!(timeout);
+    let result = loop {
+        tokio::select! {
+            _ = &mut timeout => break Err("任务超时，已停止；已发生的文件修改不会自动撤销".into()),
+            control = controls.recv() => {
+                let Some(control) = control else { break Err("任务控制已关闭".into()); };
+                if control["type"] == "cancel" { break Err("任务已停止；已发生的操作和用量仍然保留".into()); }
+                let approval = control["id"].as_str().unwrap_or("");
+                if let Some(id) = pending.remove(approval) {
+                    let decision = if control["allow"] == true {"accept"} else {"decline"};
+                    if let Err(e) = write(&mut stdin,json!({"id":id,"result":{"decision":decision}})).await { break Err(e); }
+                    let _ = channel.send(json!({"kind":"approval_done","id":approval}));
+                }
+            },
+            line = stdout.next_line() => {
+                let line = match line { Ok(Some(v)) => v, _ => break Err("任务引擎提前退出，请检查模型兼容性或修复组件".into()) };
+                if line.len() > 8*1024*1024 { break Err("任务输出超过限制".into()); }
+                let Ok(event) = serde_json::from_str::<Value>(&line) else { continue; };
+                if event.get("error").is_some() && event.get("id").is_some() {
+                    break Err(scrub(event["error"]["message"].as_str().unwrap_or("任务请求被拒绝"),secret));
+                }
+                if event["id"] == 1 && event.get("result").is_some() {
+                    if let Err(e) = write(&mut stdin,json!({"method":"initialized","params":{}})).await {break Err(e);}
+                    let mut params = json!({"model":run.model,"modelProvider":"flowkey","cwd":cwd,"approvalPolicy":"untrusted","sandbox":"read-only"});
+                    if let Some(instructions) = &run.instructions { params["developerInstructions"] = json!(instructions); }
+                    let method = if thread.is_empty() { "thread/start" } else { params["threadId"]=json!(thread); "thread/resume" };
+                    if let Err(e) = write(&mut stdin,json!({"id":2,"method":method,"params":params})).await {break Err(e);}
+                } else if event["id"] == 2 && event.get("result").is_some() {
+                    thread = event["result"]["thread"]["id"].as_str().unwrap_or("").into();
+                    if thread.is_empty() { break Err("任务引擎未返回会话标识".into()); }
+                    let _ = channel.send(json!({"kind":"thread","id":thread}));
+                    if let Err(e) = write(&mut stdin,json!({"id":3,"method":"turn/start","params":{"threadId":thread,"input":[{"type":"text","text":run.text,"text_elements":[]}]}})).await {break Err(e);}
+                }
+                let method = event["method"].as_str().unwrap_or("");
+                let p = &event["params"];
+                if event.get("id").is_some() && !method.is_empty() {
+                    if ["item/commandExecution/requestApproval","item/fileChange/requestApproval"].contains(&method) {
+                        let id = event["id"].to_string();
+                        pending.insert(id.clone(),event["id"].clone());
+                        let _ = channel.send(json!({"kind":"approval","id":id,"detail":scrub(&p.to_string(),secret),"operation":if method.contains("fileChange") {"修改文件"} else {"执行命令"}}));
+                    } else {
+                        // Unsupported interactive capabilities are explicitly declined, never auto-approved.
+                        let _ = write(&mut stdin,json!({"id":event["id"],"error":{"code":-32601,"message":"FlowKey does not support this interactive capability"}})).await;
+                        let _ = channel.send(json!({"kind":"status","text":"当前任务请求了暂不支持的交互，已拒绝该操作"}));
+                    }
+                }
+                match method {
+                    "item/agentMessage/delta" => {
+                        let text = p["delta"].as_str().unwrap_or("");
+                        answer.push_str(text);
+                        let _ = channel.send(json!({"kind":"delta","text":scrub(text,secret)}));
+                    },
+                    "item/started" | "item/completed" => {
+                        let item=&p["item"];
+                        if method=="item/completed" && item["type"]=="agentMessage" && answer.is_empty() {
+                            let text=item["text"].as_str().unwrap_or("");
+                            answer.push_str(text);
+                            let _ = channel.send(json!({"kind":"delta","text":scrub(text,secret)}));
+                        }
+                        if item["type"] == "commandExecution" || item["type"] == "fileChange" {
+                            let _ = channel.send(json!({"kind":"tool","detail":scrub(&item.to_string(),secret)}));
+                        }
+                    },
+                    "turn/diff/updated" => { let _ = channel.send(json!({"kind":"diff","text":scrub(p["diff"].as_str().unwrap_or(""),secret)})); },
+                    "thread/tokenUsage/updated" => { usage=Some(p["tokenUsage"]["last"].clone()); },
+                    "error" => { let _ = channel.send(json!({"kind":"status","text":scrub(p["error"]["message"].as_str().unwrap_or("模型暂未返回有效结果"),secret)})); },
+                    "turn/completed" => {
+                        if p["turn"]["status"] != "completed" { break Err(scrub(p["turn"]["error"]["message"].as_str().unwrap_or("任务未完成，请检查模型权限、额度或稍后重试"),secret)); }
+                        break Ok(json!({"threadId":thread,"text":answer.replace(secret,"[凭据已隐藏]")}));
+                    },
+                    _ => {}
+                }
+                if answer.len()>4*1024*1024 {break Err("回复超过大小限制".into());}
+            }
+        }
+    };
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    drain.abort();
+    let usage_value = usage.unwrap_or(Value::Null);
+    let count = |name: &str| usage_value[name].as_i64().unwrap_or(0).max(0);
+    let has_usage = usage_value.is_object();
+    database(state)?
+        .execute(
+            "UPDATE usage SET input=?1,output=?2,cached=?3,complete=?4 WHERE id=?5",
+            params![
+                count("inputTokens"),
+                count("outputTokens"),
+                count("cachedInputTokens"),
+                i32::from(has_usage && result.is_ok()),
+                run.id
+            ],
+        )
+        .map_err(err)?;
+    result
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::io::BufRead;
+    #[tokio::test]
+    async fn native_adapter_forwards_approval_streams_and_persists_usage() {
+        let state = super::super::tests::fixture();
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(state.runtime_source.join("manifest.json")).unwrap())
+                .unwrap();
+        for file in manifest["files"].as_array().unwrap() {
+            let name = file["path"].as_str().unwrap();
+            let to = state.root.join("runtime").join(runtime::VERSION).join(name);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::hard_link(state.runtime_source.join(name), to).unwrap();
+        }
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_owned();
+        let mut server = std::process::Command::new("python")
+            .arg("scripts/verify_chat_fixture.py")
+            .arg("--tool")
+            .current_dir(&repo)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdout = std::io::BufReader::new(server.stdout.take().unwrap());
+        let mut port = String::new();
+        stdout.read_line(&mut port).unwrap();
+        runtime::configure(&state).unwrap();
+        let config = state.root.join("codex/config.toml");
+        fs::write(
+            &config,
+            fs::read_to_string(&config)
+                .unwrap()
+                .replace(API, &format!("http://127.0.0.1:{}/v1", port.trim())),
+        )
+        .unwrap();
+        let (sender, mut controls) = mpsc::unbounded_channel();
+        let events = std::sync::Arc::new(Mutex::new(vec![]));
+        let captured = events.clone();
+        let channel = Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(text) = body {
+                let event: Value = serde_json::from_str(&text).unwrap();
+                if event["kind"] == "approval" {
+                    sender.send(json!({"id":event["id"],"allow":true})).unwrap();
+                }
+                captured.lock().unwrap().push(event);
+            }
+            Ok(())
+        });
+        let run = Run {
+            id: uuid::Uuid::new_v4().to_string(),
+            thread_id: None,
+            model: "fixture-model".into(),
+            cwd: Some(state.root.join("workspace").to_string_lossy().into()),
+            text: "Write the test file using exec_command".into(),
+            instructions: None,
+        };
+        let result = execute(
+            &state,
+            &run,
+            "loopback-fixture-token",
+            &channel,
+            &mut controls,
+        )
+        .await;
+        let result = result.unwrap();
+        assert!(!result["threadId"].as_str().unwrap().is_empty());
+        assert!(state.root.join("workspace/flowkey-proof.txt").exists());
+        assert!(events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "approval"));
+        assert!(database(&state)
+            .unwrap()
+            .query_row(
+                "SELECT input>0 AND output>0 AND complete=1 FROM usage",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap());
+        let (sender, mut controls) = mpsc::unbounded_channel();
+        let resumed = Run {
+            id: uuid::Uuid::new_v4().to_string(),
+            thread_id: result["threadId"].as_str().map(str::to_owned),
+            model: "fixture-model".into(),
+            cwd: run.cwd.clone(),
+            text: "Continue the previous task".into(),
+            instructions: None,
+        };
+        let continuation = execute(
+            &state,
+            &resumed,
+            "loopback-fixture-token",
+            &channel,
+            &mut controls,
+        )
+        .await
+        .unwrap();
+        assert_eq!(continuation["threadId"], result["threadId"]);
+        assert!(!continuation["text"].as_str().unwrap().is_empty());
+        sender.send(json!({"type":"cancel"})).unwrap();
+        let cancelled = Run {
+            id: uuid::Uuid::new_v4().to_string(),
+            thread_id: None,
+            model: "fixture-model".into(),
+            cwd: run.cwd.clone(),
+            text: "Cancel before generation".into(),
+            instructions: None,
+        };
+        assert!(execute(
+            &state,
+            &cancelled,
+            "loopback-fixture-token",
+            &channel,
+            &mut controls
+        )
+        .await
+        .is_err());
+        assert_eq!(
+            database(&state)
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM usage WHERE complete=0", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        let _ = server.kill();
+        let _ = server.wait();
+    }
+}

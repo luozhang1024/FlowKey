@@ -4,6 +4,7 @@ mod chat;
 mod editor;
 mod entitlements;
 mod extra_tools;
+pub mod flowkey;
 mod local;
 mod login_memory;
 mod native_provider;

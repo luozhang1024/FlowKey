@@ -999,39 +999,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
-name = "edge-switch-enterprise"
-version = "2.0.0-alpha.16"
-dependencies = [
- "async-stream",
- "axum",
- "base64 0.22.1",
- "chrono",
- "flate2",
- "fs2",
- "futures-util",
- "json5",
- "regex",
- "reqwest 0.12.28",
- "rusqlite",
- "semver",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-single-instance",
- "tokio",
- "toml 0.8.2",
- "url",
- "uuid",
- "windows-sys 0.59.0",
- "zip",
- "zstd",
-]
-
-[[package]]
 name = "embed-resource"
 version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1177,6 +1144,39 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "flowkey"
+version = "3.0.0-alpha.1"
+dependencies = [
+ "async-stream",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "flate2",
+ "fs2",
+ "futures-util",
+ "json5",
+ "regex",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-single-instance",
+ "tokio",
+ "toml 0.8.2",
+ "url",
+ "uuid",
+ "windows-sys 0.59.0",
+ "zip",
+ "zstd",
 ]
 
 [[package]]

@@ -1,0 +1,424 @@
+//! FlowKey runs independently of the legacy account, SSH and billing application.
+mod runtime;
+mod sessions;
+mod skills;
+
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::{fs, path::PathBuf, sync::Mutex};
+use tauri::Manager;
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
+
+pub const API: &str = "https://aicodelink.top/v1";
+pub struct FlowState {
+    pub root: PathBuf,
+    pub runtime_source: PathBuf,
+    pub active: Mutex<Option<mpsc::UnboundedSender<Value>>>,
+    pub mutation: AsyncMutex<()>,
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    crate::store::atomic_write(path, bytes)
+}
+fn database(state: &FlowState) -> Result<Connection, String> {
+    Connection::open(state.root.join("flowkey.sqlite3")).map_err(err)
+}
+fn initialize_database(root: &std::path::Path) -> Result<(), String> {
+    fs::create_dir_all(root).map_err(err)?;
+    let db = Connection::open(root.join("flowkey.sqlite3")).map_err(err)?;
+    db.execute_batch("PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS documents(kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(kind,id));
+      CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,model TEXT NOT NULL,input INTEGER NOT NULL,output INTEGER NOT NULL,cached INTEGER NOT NULL,complete INTEGER NOT NULL,created INTEGER NOT NULL);
+      PRAGMA user_version=1;").map_err(err)
+}
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 100
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+}
+fn atbash(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'a'..='z' => (b'z' - (c as u8 - b'a')) as char,
+            'A'..='Z' => (b'Z' - (c as u8 - b'A')) as char,
+            _ => c,
+        })
+        .collect()
+}
+fn decode(card: &str) -> Result<String, String> {
+    let payload = card
+        .trim()
+        .strip_prefix("augenstern-")
+        .ok_or("卡密格式不正确，请检查后重试")?;
+    if payload.len() < 4 || payload.len() > 4096 || !payload.bytes().all(|c| c.is_ascii_graphic()) {
+        return Err("卡密内容无效".into());
+    }
+    Ok(atbash(payload))
+}
+fn key(state: &FlowState) -> Result<String, String> {
+    let data: Value = serde_json::from_slice(
+        &fs::read(state.root.join("credential.json")).map_err(|_| "请先输入卡密")?,
+    )
+    .map_err(|_| "凭据文件损坏，请重新输入卡密")?;
+    crate::secrets::unprotect(data["sealed"].as_str().ok_or("凭据文件损坏")?)
+}
+fn active(state: &FlowState) -> bool {
+    state.active.lock().unwrap().is_some()
+}
+
+#[tauri::command]
+async fn flow_snapshot(state: tauri::State<'_, FlowState>) -> Result<Value, String> {
+    let db = database(&state)?;
+    let mut query = db
+        .prepare("SELECT kind,value FROM documents")
+        .map_err(err)?;
+    let values: Vec<(String, String)> = query
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+    let mut conversations = vec![];
+    let mut prompts = vec![];
+    for (kind, text) in values {
+        if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
+            if kind == "conversation" && !active(&state) {
+                if let Some(messages) = value["messages"].as_array_mut() {
+                    for message in messages {
+                        if message["status"] == "running" {
+                            message["status"] = json!("interrupted");
+                        }
+                    }
+                }
+            }
+            match kind.as_str() {
+                "conversation" => conversations.push(value),
+                "prompt" => prompts.push(value),
+                _ => {}
+            }
+        }
+    }
+    conversations.sort_by_key(|v| -v["updated"].as_i64().unwrap_or(0));
+    let models = fs::read(state.root.join("credential.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .map(|v| v["models"].clone())
+        .unwrap_or(json!([]));
+    Ok(
+        json!({"activated":key(&state).is_ok(),"models":models,"conversations":conversations,"prompts":prompts,"version":env!("CARGO_PKG_VERSION"),"runtimeVersion":runtime::VERSION}),
+    )
+}
+
+#[tauri::command]
+async fn flow_activate(state: tauri::State<'_, FlowState>, card: String) -> Result<Value, String> {
+    let _guard = state.mutation.lock().await;
+    if active(&state) {
+        return Err("请先停止当前任务再更换卡密".into());
+    }
+    let secret = decode(&card)?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(25))
+        .build()
+        .map_err(err)?;
+    let response = client
+        .get(format!("{API}/models"))
+        .bearer_auth(&secret)
+        .send()
+        .await
+        .map_err(|_| "无法连接服务，请检查网络后重试；原卡密仍保留")?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            401 => "卡密验证失败，请核对卡密",
+            403 => "站点拒绝访问，请联系服务提供方核对权限或额度",
+            429 => "请求过于频繁，请稍后重试",
+            _ => "暂时无法读取可用模型，请稍后重试",
+        }
+        .into());
+    }
+    let value: Value = response
+        .json()
+        .await
+        .map_err(|_| "服务返回了无效的模型列表")?;
+    let models: Vec<String> = value["data"]
+        .as_array()
+        .ok_or("服务未返回模型列表")?
+        .iter()
+        .filter_map(|v| v["id"].as_str())
+        .filter(|id| {
+            id.len() <= 200
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
+        })
+        .map(str::to_string)
+        .collect();
+    if models.is_empty() {
+        return Err("此卡密暂无可用模型，请联系服务提供方".into());
+    }
+    runtime::configure(&state)?;
+    atomic(
+        &state.root.join("credential.json"),
+        &serde_json::to_vec(&json!({"sealed":crate::secrets::protect(&secret)?,"models":models}))
+            .map_err(err)?,
+    )?;
+    Ok(json!({"models":models}))
+}
+
+#[tauri::command]
+fn flow_save(state: tauri::State<'_, FlowState>, kind: String, value: Value) -> Result<(), String> {
+    if !["conversation", "prompt"].contains(&kind.as_str()) {
+        return Err("数据类型无效".into());
+    }
+    let id = value["id"].as_str().ok_or("缺少记录标识")?;
+    let text = serde_json::to_string(&value).map_err(err)?;
+    if !valid_id(id) || text.len() > 4 * 1024 * 1024 {
+        return Err("记录无效或过大".into());
+    }
+    database(&state)?.execute("INSERT INTO documents(kind,id,value) VALUES (?1,?2,?3) ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value", params![kind,id,text]).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn flow_delete(state: tauri::State<'_, FlowState>, kind: String, id: String) -> Result<(), String> {
+    if active(&state) {
+        return Err("请等待当前任务结束".into());
+    }
+    database(&state)?
+        .execute(
+            "DELETE FROM documents WHERE kind=?1 AND id=?2",
+            params![kind, id],
+        )
+        .map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn flow_usage(state: tauri::State<'_, FlowState>, days: u32) -> Result<Value, String> {
+    let since = chrono::Utc::now().timestamp() - i64::from(days.clamp(1, 366)) * 86400;
+    let db = database(&state)?;
+    let mut query = db.prepare("SELECT model,COUNT(*),COALESCE(SUM(input),0),COALESCE(SUM(output),0),COALESCE(SUM(cached),0),SUM(CASE WHEN complete=0 THEN 1 ELSE 0 END) FROM usage WHERE created>=? GROUP BY model").map_err(err)?;
+    let rows = query.query_map([since], |r| Ok(json!({"model":r.get::<_,String>(0)?,"tasks":r.get::<_,i64>(1)?,"input":r.get::<_,i64>(2)?,"output":r.get::<_,i64>(3)?,"cached":r.get::<_,i64>(4)?,"incomplete":r.get::<_,i64>(5)?}))).map_err(err)?.collect::<Result<Vec<_>,_>>().map_err(err)?;
+    Ok(json!(rows))
+}
+
+#[tauri::command]
+fn flow_attachment(path: String) -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = vec![];
+    fs::File::open(path)
+        .map_err(|_| "无法读取选择的文件")?
+        .take(256 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    if bytes.len() > 256 * 1024 {
+        return Err("附件超过 256 KiB，请选择较小的文本文件".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "目前仅支持 UTF-8 文本文件".into())
+}
+
+#[tauri::command]
+fn flow_prompt_file(
+    state: tauri::State<'_, FlowState>,
+    path: String,
+    export: bool,
+) -> Result<Value, String> {
+    use std::io::Read;
+    let mut db = database(&state)?;
+    if export {
+        let mut query = db
+            .prepare("SELECT value FROM documents WHERE kind='prompt'")
+            .map_err(err)?;
+        let entries = query
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err)?;
+        let values: Vec<Value> = entries
+            .iter()
+            .filter_map(|s| serde_json::from_str(s).ok())
+            .collect();
+        atomic(
+            std::path::Path::new(&path),
+            &serde_json::to_vec_pretty(&values).map_err(err)?,
+        )?;
+        return Ok(json!({"exported":values.len()}));
+    }
+    let mut bytes = vec![];
+    fs::File::open(path)
+        .map_err(err)?
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err("提示词文件超过 2 MiB".into());
+    }
+    let values: Vec<Value> =
+        serde_json::from_slice(&bytes).map_err(|_| "请选择 FlowKey 提示词 JSON 文件")?;
+    if values.len() > 500 {
+        return Err("单次最多导入 500 条提示词".into());
+    }
+    let transaction = db.transaction().map_err(err)?;
+    let mut result = vec![];
+    for value in values {
+        let title = value["title"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.len() <= 300)
+            .ok_or("提示词名称无效")?;
+        let content = value["content"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.len() <= 100000)
+            .ok_or("提示词内容无效或过长")?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let prompt = json!({"id":id,"title":title,"content":content});
+        transaction
+            .execute(
+                "INSERT INTO documents VALUES ('prompt',?1,?2)",
+                params![id, prompt.to_string()],
+            )
+            .map_err(err)?;
+        result.push(prompt);
+    }
+    transaction.commit().map_err(err)?;
+    Ok(json!({"prompts":result}))
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .setup(|app| {
+            let root = std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .ok_or("无法定位用户数据目录")?
+                .join("FlowKey");
+            initialize_database(&root)?;
+            let resource = app.path().resource_dir()?.join("runtime");
+            let runtime_source = if resource.join("manifest.json").exists() {
+                resource
+            } else {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../build/flowkey-runtime")
+            };
+            app.manage(FlowState {
+                root,
+                runtime_source,
+                active: Mutex::new(None),
+                mutation: AsyncMutex::new(()),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            flow_snapshot,
+            flow_activate,
+            flow_save,
+            flow_delete,
+            flow_usage,
+            flow_attachment,
+            flow_prompt_file,
+            runtime::flow_initialize,
+            sessions::flow_run,
+            sessions::flow_control,
+            skills::flow_skills,
+            skills::flow_skill_import,
+            skills::flow_skill_toggle,
+            skills::flow_skill_remove,
+            skills::flow_skill_discover,
+            skills::flow_skill_install
+        ])
+        .run(tauri::generate_context!())
+        .expect("FlowKey 无法启动");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn card_rule_preserves_case_numbers_and_punctuation() {
+        assert_eq!(atbash("sk-aB19Z"), "hp-zY19A");
+        assert_eq!(atbash(&atbash("sk-AbC123_xyz")), "sk-AbC123_xyz");
+        assert_eq!(
+            decode(" augenstern-hp-zY19A12345 ").unwrap(),
+            "sk-aB19Z12345"
+        );
+        assert!(decode("sk-raw-key-not-a-card").is_err());
+        assert!(decode("augenstern-\naaaaaaa").is_err());
+    }
+
+    pub(super) fn fixture() -> FlowState {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../build/flowkey-tests")
+            .join(uuid::Uuid::new_v4().to_string());
+        initialize_database(&root).unwrap();
+        FlowState {
+            root,
+            runtime_source: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../build/flowkey-runtime"),
+            active: Mutex::new(None),
+            mutation: AsyncMutex::new(()),
+        }
+    }
+    #[test]
+    fn private_config_does_not_contain_a_key_and_does_not_touch_user_home() {
+        let state = fixture();
+        runtime::configure(&state).unwrap();
+        let text = fs::read_to_string(state.root.join("codex/config.toml")).unwrap();
+        let value: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(
+            value["model_providers"]["flowkey"]["base_url"].as_str(),
+            Some(API)
+        );
+        assert_eq!(
+            value["model_providers"]["flowkey"]["env_key"].as_str(),
+            Some("FLOWKEY_API_KEY")
+        );
+        assert!(!text.contains("sk-"));
+        assert!(state.root.join("codex/skills").is_dir());
+    }
+    #[test]
+    fn database_restart_preserves_conversations_and_usage_rows() {
+        let state = fixture();
+        let db = database(&state).unwrap();
+        db.execute(
+            "INSERT INTO documents VALUES ('conversation','fixture','{\"id\":\"fixture\"}')",
+            [],
+        )
+        .unwrap();
+        drop(db);
+        initialize_database(&state.root).unwrap();
+        assert_eq!(
+            database(&state)
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    #[test]
+    #[cfg(windows)]
+    fn private_credentials_round_trip_without_plaintext_on_disk() {
+        let state = fixture();
+        let secret = "sk-fixture-value-12345";
+        atomic(
+            &state.root.join("credential.json"),
+            json!({"sealed":crate::secrets::protect(secret).unwrap(),"models":["fixture"]})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(key(&state).unwrap(), secret);
+        assert!(!fs::read_to_string(state.root.join("credential.json"))
+            .unwrap()
+            .contains(secret));
+    }
+}

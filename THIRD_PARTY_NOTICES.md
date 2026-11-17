@@ -1,5 +1,9 @@
 # 第三方组件与许可
 
+## FlowKey 3.0 原生运行组件
+
+FlowKey 离线包随附官方 npm 原生分发 `@openai/codex@0.152.1-win32-x64` 中的 Codex 可执行程序、Code Mode Host、Windows 命令运行与沙箱辅助程序，以及分发内的 ripgrep。构建时原样复制，逐文件记录 SHA-256；不将这些二进制提交到 Git。Codex 采用 Apache-2.0，完整文本与上游 NOTICE 见 `docs/licenses/codex-Apache-2.0.txt`、`docs/licenses/codex-NOTICE.txt`，来源为 `openai/codex` 的 `rust-v0.152.1`；ripgrep MIT 声明见 `docs/licenses/ripgrep-MIT.txt`。这些声明随安装包保存。FlowKey 原创图标位于 `image/FlowKey.svg`，不使用 ChatGPT 或 Cherry Studio 的图形资产。
+
 企业版商业许可仅覆盖许可方有权商业授权的代码，不替代第三方许可证。
 
 - 阶段 A 独立后端新增 FastAPI、Uvicorn、HTTPX、PyJWT（MIT）及 PyJWT 的 cryptography 依赖（Apache-2.0 / BSD-3-Clause 双许可）等，版本约束见 `backend/requirements.txt`。服务端独立部署，不随桌面安装包捆绑；实际服务端交付仍需保留已安装组件的许可证与声明。账号、支付及权益服务为本仓库新增实现，未移植 New API 或社区版后续贡献。

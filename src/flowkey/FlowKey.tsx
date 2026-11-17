@@ -1,0 +1,1442 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { confirm, open, save as saveFile } from "@tauri-apps/plugin-dialog";
+import type {
+  Conversation,
+  FlowEvent,
+  Message,
+  Prompt,
+  Skill,
+  Snapshot,
+  Usage,
+} from "./types";
+
+const uid = () => crypto.randomUUID();
+const native = () => "__TAURI_INTERNALS__" in window;
+function operationText(detail: string) {
+  try {
+    const value = JSON.parse(detail);
+    const lines = [
+      value.command,
+      value.cwd && `工作目录：${value.cwd}`,
+      value.reason,
+      value.aggregatedOutput,
+    ];
+    if (Array.isArray(value.changes))
+      for (const change of value.changes) lines.push(change.path, change.diff);
+    if (value.status)
+      lines.push(
+        `状态：${({ completed: "已完成", inProgress: "进行中", failed: "失败", declined: "已拒绝" } as Record<string, string>)[value.status] || value.status}`,
+      );
+    return (
+      lines
+        .filter(Boolean)
+        .map((v) => (typeof v === "string" ? v : JSON.stringify(v)))
+        .join("\n") || "文件操作请求，请核对工作目录后决定是否允许。"
+    );
+  } catch {
+    return detail;
+  }
+}
+function Mark({ small = false }: { small?: boolean }) {
+  return (
+    <svg
+      width={small ? 24 : 40}
+      height={small ? 24 : 40}
+      viewBox="0 0 40 40"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect width="40" height="40" rx="13" fill="#c15f3c" />
+      <path d="M12 12h17v5H17v4h9v5h-9v7h-5V12Z" fill="#fff8ed" />
+      <circle cx="29" cy="29" r="3" fill="#fff8ed" />
+    </svg>
+  );
+}
+function Icon({ name }: { name: string }) {
+  const paths: Record<string, React.ReactNode> = {
+    plus: <path d="M12 5v14M5 12h14" />,
+    search: (
+      <>
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m16 16 4 4" />
+      </>
+    ),
+    settings: (
+      <>
+        <path d="m9 3-1 3-3 1-2 4 2 2v4l4 2 3-1 3 1 4-2v-4l2-2-2-4-3-1-1-3H9Z" />
+        <circle cx="12" cy="11" r="3" />
+      </>
+    ),
+    folder: <path d="M3 6h7l2 3h9v11H3V6Z" />,
+    send: <path d="M12 20V4m-6 6 6-6 6 6" />,
+    stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
+    attach: (
+      <path d="m8 16 8-8a3 3 0 0 1 4 4L9 22a5 5 0 0 1-7-7L13 4a3 3 0 0 1 4 4L6 19" />
+    ),
+    close: <path d="m6 6 12 12M6 18 18 6" />,
+    chevron: <path d="m7 10 5 5 5-5" />,
+    panel: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="3" />
+        <path d="M9 4v16" />
+      </>
+    ),
+    check: <path d="m5 12 4 4L19 6" />,
+    trash: (
+      <>
+        <path d="M4 6h16M9 6V3h6v3M7 6l1 15h8l1-15" />
+      </>
+    ),
+    copy: (
+      <>
+        <rect x="8" y="8" width="12" height="13" rx="2" />
+        <path d="M15 8V3H3v13h5" />
+      </>
+    ),
+  };
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name] || paths.plus}
+    </svg>
+  );
+}
+
+function RichText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(```[\s\S]*?```)/g).map((part, i) => {
+        if (part.startsWith("```")) {
+          const code = part.slice(3, -3);
+          const split = code.indexOf("\n");
+          return (
+            <div className="fk-code" key={i}>
+              <header>
+                {split >= 0 ? code.slice(0, split) : "代码"}
+                <button
+                  onClick={() =>
+                    void navigator.clipboard.writeText(
+                      split >= 0 ? code.slice(split + 1) : code,
+                    )
+                  }
+                >
+                  复制
+                </button>
+              </header>
+              <pre>{split >= 0 ? code.slice(split + 1) : code}</pre>
+            </div>
+          );
+        }
+        return (
+          <div className="fk-prose" key={i}>
+            {part.split("\n").map((line, j) => {
+              const content = line
+                .split(/(`[^`]+`|\*\*[^*]+\*\*)/g)
+                .map((s, k) =>
+                  s.startsWith("`") ? (
+                    <code key={k}>{s.slice(1, -1)}</code>
+                  ) : s.startsWith("**") ? (
+                    <strong key={k}>{s.slice(2, -2)}</strong>
+                  ) : (
+                    s
+                  ),
+                );
+              return /^#{1,3} /.test(line) ? (
+                <h3 key={j}>{line.replace(/^#+ /, "")}</h3>
+              ) : (
+                <div
+                  key={j}
+                  className={/^[-*] /.test(line) ? "fk-list-line" : ""}
+                >
+                  {content.length === 1 && !line ? <br /> : content}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function FlowKey() {
+  const [phase, setPhase] = useState<"boot" | "activate" | "chat">("boot");
+  const [progress, setProgress] = useState(0),
+    [bootText, setBootText] = useState("检查运行组件"),
+    [bootError, setBootError] = useState("");
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
+    [conversations, setConversations] = useState<Conversation[]>([]),
+    [prompts, setPrompts] = useState<Prompt[]>([]);
+  const [selected, setSelected] = useState(""),
+    [model, setModel] = useState(""),
+    [cwd, setCwd] = useState(""),
+    [draft, setDraft] = useState(""),
+    [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false),
+    [status, setStatus] = useState(""),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState("");
+  const [settings, setSettings] = useState(""),
+    [sidebar, setSidebar] = useState(true),
+    [promptMenu, setPromptMenu] = useState(false),
+    [instruction, setInstruction] = useState("");
+  const [approval, setApproval] = useState<FlowEvent | null>(null),
+    [card, setCard] = useState(""),
+    [activating, setActivating] = useState(false);
+  const [usage, setUsage] = useState<Usage[]>([]),
+    [days, setDays] = useState(7),
+    [skills, setSkills] = useState<Skill[]>([]),
+    [working, setWorking] = useState(false);
+  const [promptEdit, setPromptEdit] = useState<Prompt | null>(null),
+    [repo, setRepo] = useState("openai/skills"),
+    [discovery, setDiscovery] = useState<{
+      repo: string;
+      sha: string;
+      paths: string[];
+    } | null>(null);
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("flowkey-theme") || "light",
+  );
+  const current = conversations.find((c) => c.id === selected);
+  const currentRef = useRef<Conversation | null>(null),
+    bottom = useRef<HTMLDivElement>(null),
+    started = useRef(false);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("flowkey-theme", theme);
+  }, [theme]);
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ behavior: "smooth" });
+  }, [current?.messages, status, approval]);
+  useEffect(() => {
+    if (!started.current) {
+      started.current = true;
+      void initialize();
+    }
+  }, []);
+  useEffect(() => {
+    if (settings === "使用统计")
+      void invoke<Usage[]>("flow_usage", { days })
+        .then(setUsage)
+        .catch((e) => setError(String(e)));
+    if (settings === "Skill 市场")
+      void invoke<Skill[]>("flow_skills")
+        .then(setSkills)
+        .catch((e) => setError(String(e)));
+  }, [settings, days]);
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(() => {
+      if (currentRef.current) void save(currentRef.current).catch(() => {});
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (
+        event.ctrlKey &&
+        event.key.toLowerCase() === "n" &&
+        !busy &&
+        phase === "chat"
+      ) {
+        event.preventDefault();
+        fresh();
+      }
+      if (event.key === "Escape") {
+        setSettings("");
+        setPromptMenu(false);
+      }
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [busy, phase]);
+  async function initialize() {
+    setBootError("");
+    setPhase("boot");
+    setProgress(0);
+    if (!native()) {
+      setBootError(
+        "请使用 FlowKey Windows 客户端。本页面预览不会安装组件或读取本机文件。",
+      );
+      return;
+    }
+    try {
+      const onEvent = new Channel<{ progress: number; text: string }>();
+      onEvent.onmessage = (e) => {
+        setProgress(e.progress);
+        setBootText(e.text);
+      };
+      await invoke("flow_initialize", { onEvent });
+      setProgress(100);
+      const data = await invoke<Snapshot>("flow_snapshot");
+      setSnapshot(data);
+      setConversations(data.conversations);
+      setPrompts(data.prompts);
+      setModel(data.models[0] || "");
+      setPhase(data.activated ? "chat" : "activate");
+    } catch (e) {
+      setBootError(String(e));
+    }
+  }
+  async function activate() {
+    if (!card.trim()) return;
+    setActivating(true);
+    setError("");
+    try {
+      const data = await invoke<{ models: string[] }>("flow_activate", {
+        card,
+      });
+      setSnapshot((prev) =>
+        prev ? { ...prev, activated: true, models: data.models } : prev,
+      );
+      setModel(data.models[0] || "");
+      setCard("");
+      setPhase("chat");
+      setNotice("卡密验证成功，可以开始使用");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setActivating(false);
+    }
+  }
+  async function action(fn: () => Promise<void>) {
+    setWorking(true);
+    setError("");
+    setNotice("");
+    try {
+      await fn();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setWorking(false);
+    }
+  }
+  function update(c: Conversation) {
+    currentRef.current = c;
+    setConversations((prev) => [c, ...prev.filter((v) => v.id !== c.id)]);
+  }
+  async function save(c: Conversation) {
+    await invoke("flow_save", { kind: "conversation", value: c });
+  }
+  function fresh() {
+    if (busy) return;
+    setSelected("");
+    setDraft("");
+    setError("");
+    setStatus("");
+    setCwd("");
+    setInstruction("");
+  }
+  async function chooseFolder() {
+    const result = await open({
+      directory: true,
+      multiple: false,
+      title: "选择 FlowKey 可以工作的文件夹",
+    });
+    if (typeof result === "string") {
+      setCwd(result);
+      if (current) {
+        const next = { ...current, cwd: result, threadId: undefined };
+        update(next);
+        await save(next);
+      }
+    }
+  }
+  async function send() {
+    if (busy || !draft.trim() || !model) return;
+    const text = draft.trim();
+    let c: Conversation = current
+      ? { ...current, messages: [...current.messages] }
+      : {
+          id: uid(),
+          title: text.slice(0, 32),
+          model,
+          cwd,
+          updated: Date.now(),
+          messages: [],
+          instructions: instruction,
+        };
+    c = {
+      ...c,
+      model,
+      updated: Date.now(),
+      messages: [
+        ...c.messages,
+        { role: "user", content: text },
+        { role: "assistant", content: "", status: "running", tools: [] },
+      ],
+    };
+    setSelected(c.id);
+    update(c);
+    setBusy(true);
+    setDraft("");
+    setError("");
+    setStatus("正在连接…");
+    const id = uid();
+    const mutate = (fn: (c: Conversation, m: Message) => void) => {
+      const next = structuredClone(currentRef.current!);
+      fn(next, next.messages[next.messages.length - 1]);
+      update(next);
+    };
+    try {
+      await save(c);
+      const onEvent = new Channel<FlowEvent>();
+      onEvent.onmessage = (e) => {
+        if (e.kind === "thread")
+          mutate((next) => {
+            next.threadId = e.id;
+            void save(next).catch(() => {});
+          });
+        if (e.kind === "delta")
+          mutate((_, m) => {
+            m.content += e.text || "";
+            setStatus("正在回复…");
+          });
+        if (e.kind === "status") setStatus(e.text || "");
+        if (e.kind === "approval") setApproval(e);
+        if (e.kind === "approval_done") setApproval(null);
+        if (e.kind === "tool")
+          mutate((_, m) => {
+            m.tools = [...(m.tools || []), e.detail || ""].slice(-100);
+            setStatus("正在执行任务…");
+          });
+        if (e.kind === "diff")
+          mutate((_, m) => {
+            m.diff = e.text;
+          });
+      };
+      const result = await invoke<{ threadId: string; text: string }>(
+        "flow_run",
+        {
+          run: {
+            id,
+            threadId: c.threadId || null,
+            model,
+            cwd: c.cwd || null,
+            text,
+            instructions: c.instructions || null,
+          },
+          onEvent,
+        },
+      );
+      mutate((next, m) => {
+        next.threadId = result.threadId;
+        m.content = result.text || m.content;
+        m.status = "completed";
+      });
+      setStatus("");
+    } catch (e) {
+      setError(String(e));
+      mutate((_, m) => {
+        m.status = "interrupted";
+      });
+      setStatus("");
+    } finally {
+      setBusy(false);
+      setApproval(null);
+      if (currentRef.current)
+        await save(currentRef.current).catch((e) =>
+          setError("保存对话失败：" + String(e)),
+        );
+    }
+  }
+  async function remove(c: Conversation) {
+    if (busy) return;
+    if (
+      !(await confirm("删除这条对话？工作文件夹中的文件不会被删除。", {
+        title: "删除对话",
+        kind: "warning",
+      }))
+    )
+      return;
+    await invoke("flow_delete", { kind: "conversation", id: c.id });
+    setConversations((v) => v.filter((x) => x.id !== c.id));
+    if (c.id === selected) fresh();
+  }
+  async function rename(c: Conversation) {
+    const title = window.prompt("对话名称", c.title)?.trim();
+    if (title) {
+      const next = { ...c, title: title.slice(0, 100) };
+      update(next);
+      await save(next);
+    }
+  }
+  async function savePrompt() {
+    if (!promptEdit?.title.trim() || !promptEdit.content.trim()) return;
+    await invoke("flow_save", { kind: "prompt", value: promptEdit });
+    setPrompts((p) => [promptEdit, ...p.filter((x) => x.id !== promptEdit.id)]);
+    setPromptEdit(null);
+  }
+  async function importSkill() {
+    const path = await open({
+      multiple: false,
+      filters: [{ name: "Skill ZIP", extensions: ["zip"] }],
+    });
+    if (typeof path === "string") {
+      const result = await invoke<{ skills: Skill[]; installed: string[] }>(
+        "flow_skill_import",
+        { path },
+      );
+      setSkills(result.skills);
+      setNotice(
+        result.installed.length
+          ? "技能已导入，请启用后使用"
+          : "同名技能已保留，没有覆盖现有内容",
+      );
+    }
+  }
+  async function attach() {
+    const path = await open({
+      multiple: false,
+      filters: [
+        {
+          name: "文本文件",
+          extensions: [
+            "txt",
+            "md",
+            "json",
+            "csv",
+            "py",
+            "js",
+            "ts",
+            "tsx",
+            "rs",
+            "toml",
+            "yaml",
+            "yml",
+            "html",
+            "css",
+            "log",
+          ],
+        },
+      ],
+    });
+    if (typeof path === "string") {
+      const text = await invoke<string>("flow_attachment", { path });
+      setDraft((v) => v + `\n\n文件：${path}\n\`\`\`\n${text}\n\`\`\`\n`);
+    }
+  }
+  const activationForm = (
+    <form
+      className="fk-activation"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void activate();
+      }}
+    >
+      <label htmlFor="flow-card">卡密</label>
+      <input
+        id="flow-card"
+        autoComplete="off"
+        type="password"
+        placeholder="粘贴你收到的卡密"
+        value={card}
+        onChange={(e) => setCard(e.target.value)}
+        disabled={activating || busy}
+      />
+      <button
+        className="fk-primary"
+        disabled={!card.trim() || activating || busy}
+      >
+        {activating ? "正在验证…" : "验证并开始使用"}
+      </button>
+      <p>卡密由服务提供方发送。更换卡密不会合并原有额度。</p>
+    </form>
+  );
+  const alert = (
+    <>
+      {error && (
+        <div role="alert" className="fk-alert error">
+          {error}
+          <button aria-label="关闭错误" onClick={() => setError("")}>
+            ×
+          </button>
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="fk-alert">
+          {notice}
+          <button aria-label="关闭提示" onClick={() => setNotice("")}>
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  );
+  return (
+    <div className="fk-app">
+      <div className="fk-titlebar" data-tauri-drag-region>
+        <span data-tauri-drag-region>FlowKey</span>
+        <div>
+          {["minimize", "toggleMaximize", "close"].map((method, i) => (
+            <button
+              key={method}
+              aria-label={["最小化", "最大化", "关闭窗口"][i]}
+              onClick={() => {
+                if (native())
+                  void (
+                    getCurrentWindow()[method as "close"] as () => Promise<void>
+                  )();
+              }}
+            >
+              {["−", "□", "×"][i]}
+            </button>
+          ))}
+        </div>
+      </div>
+      {phase !== "chat" ? (
+        <main className="fk-onboarding">
+          <div className="fk-onboarding-art" />
+          <div className="fk-onboarding-card">
+            <Mark />
+            <span className="fk-eyebrow">YOUR IDEAS, IN FLOW.</span>
+            <h1>
+              {phase === "boot" ? "准备就绪，开始心流。" : "让想法，变成现实。"}
+            </h1>
+            <p className="fk-subtitle">
+              {phase === "boot"
+                ? "正在为你准备本机 AI 工作助手"
+                : "输入卡密，开启你的 FlowKey 工作空间"}
+            </p>
+            {phase === "boot" ? (
+              <>
+                <div
+                  className="fk-progress"
+                  role="progressbar"
+                  aria-valuenow={progress}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <i style={{ width: `${progress}%` }} />
+                </div>
+                <div className="fk-progress-label">
+                  <span>{bootText}</span>
+                  <span>{progress}%</span>
+                </div>
+                <p className="fk-note">
+                  离线准备运行组件，无需安装 Node.js 或配置环境。
+                </p>
+                {bootError && (
+                  <div className="fk-alert error" role="alert">
+                    {bootError}
+                  </div>
+                )}
+                {bootError && (
+                  <button
+                    className="fk-primary"
+                    onClick={() => void initialize()}
+                  >
+                    重新检查
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {alert}
+                {activationForm}
+              </>
+            )}
+            <footer>FlowKey · 你的本机 AI 工作助手</footer>
+          </div>
+        </main>
+      ) : (
+        <div className="fk-workspace">
+          {sidebar && (
+            <aside className="fk-sidebar">
+              <div className="fk-side-brand">
+                <Mark small />
+                <strong>FlowKey</strong>
+                <button
+                  className="fk-icon"
+                  aria-label="收起侧栏"
+                  onClick={() => setSidebar(false)}
+                >
+                  <Icon name="panel" />
+                </button>
+              </div>
+              <button className="fk-new" onClick={fresh} disabled={busy}>
+                <Icon name="plus" />
+                新建对话<span>Ctrl N</span>
+              </button>
+              <label className="fk-search">
+                <Icon name="search" />
+                <input
+                  aria-label="搜索对话"
+                  placeholder="搜索对话"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+              <div className="fk-history">
+                <p className="fk-section-label">对话记录</p>
+                {conversations
+                  .filter((c) =>
+                    (c.title + " " + c.messages.map((m) => m.content).join(" "))
+                      .toLowerCase()
+                      .includes(query.toLowerCase()),
+                  )
+                  .map((c) => (
+                    <div
+                      key={c.id}
+                      className={`fk-history-row ${selected === c.id ? "selected" : ""}`}
+                    >
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          setSelected(c.id);
+                          setModel(c.model);
+                          setCwd(c.cwd);
+                          setError("");
+                        }}
+                        title={c.title}
+                      >
+                        {c.title}
+                      </button>
+                      <div>
+                        <button
+                          aria-label={`重命名 ${c.title}`}
+                          onClick={() => void action(() => rename(c))}
+                          disabled={busy}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          aria-label={`删除 ${c.title}`}
+                          onClick={() => void action(() => remove(c))}
+                          disabled={busy}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                {!conversations.length && (
+                  <p className="fk-empty-history">
+                    你的灵感与工作，
+                    <br />
+                    从第一条对话开始。
+                  </p>
+                )}
+              </div>
+              <button
+                className="fk-settings-button"
+                onClick={() => {
+                  setSettings("使用统计");
+                  setError("");
+                  setNotice("");
+                }}
+              >
+                <Icon name="settings" />
+                <strong>FlowKey</strong>
+                <span>设置</span>
+              </button>
+            </aside>
+          )}
+          <main className="fk-main">
+            <header className="fk-chat-header">
+              <div>
+                {!sidebar && (
+                  <button
+                    className="fk-icon"
+                    aria-label="展开侧栏"
+                    onClick={() => setSidebar(true)}
+                  >
+                    <Icon name="panel" />
+                  </button>
+                )}
+                <label className="fk-model">
+                  <select
+                    aria-label="选择模型"
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    disabled={busy}
+                  >
+                    {(snapshot?.models || []).map((id) => (
+                      <option key={id}>{id}</option>
+                    ))}
+                  </select>
+                  <Icon name="chevron" />
+                </label>
+              </div>
+              <button
+                className="fk-folder"
+                disabled={busy}
+                onClick={() => void action(chooseFolder)}
+                title={current?.cwd || cwd || "选择工作文件夹"}
+              >
+                <Icon name="folder" />
+                <span>
+                  {(current?.cwd || cwd)
+                    .split(/[\\/]/)
+                    .filter(Boolean)
+                    .at(-1) || "选择工作文件夹"}
+                </span>
+              </button>
+            </header>
+            <div className="fk-scroll">
+              <div
+                className={`fk-transcript ${current?.messages.length ? "" : "welcome"}`}
+              >
+                {!current?.messages.length ? (
+                  <section className="fk-welcome">
+                    <div className="fk-welcome-mark">
+                      <Mark />
+                    </div>
+                    <h1>今天，我们一起完成什么？</h1>
+                    <p>从一个问题，到一个完成的任务。</p>
+                    <div className="fk-suggestions">
+                      {[
+                        {
+                          title: "梳理项目",
+                          text: "帮我梳理这个项目的结构与运行方式",
+                          icon: "folder",
+                        },
+                        {
+                          title: "写点东西",
+                          text: "帮我起草一份清晰的工作计划",
+                          icon: "plus",
+                        },
+                        {
+                          title: "处理文件",
+                          text: "帮我分析工作文件夹里的文件，并提出整理建议",
+                          icon: "attach",
+                        },
+                      ].map((s) => (
+                        <button key={s.title} onClick={() => setDraft(s.text)}>
+                          <Icon name={s.icon} />
+                          <strong>{s.title}</strong>
+                          <span>{s.text}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                ) : (
+                  current.messages.map((m, i) => (
+                    <article key={i} className={`fk-message ${m.role}`}>
+                      <div className="fk-message-label">
+                        {m.role === "assistant" ? (
+                          <>
+                            <Mark small />
+                            <strong>FlowKey</strong>
+                          </>
+                        ) : (
+                          "你"
+                        )}
+                      </div>
+                      <div className="fk-message-body">
+                        {m.content ? (
+                          <RichText text={m.content} />
+                        ) : m.status === "running" ? (
+                          <span className="fk-thinking">
+                            正在思考<span>···</span>
+                          </span>
+                        ) : (
+                          <span className="fk-note">
+                            本次任务没有返回文本回复。
+                          </span>
+                        )}
+                        {!!m.tools?.length && (
+                          <details className="fk-tools">
+                            <summary>
+                              任务活动 · {m.tools.length} 条记录
+                            </summary>
+                            {m.tools.map((t, j) => (
+                              <pre key={j}>{operationText(t)}</pre>
+                            ))}
+                          </details>
+                        )}
+                        {m.diff && (
+                          <details className="fk-tools">
+                            <summary>查看文件改动</summary>
+                            <pre>{m.diff}</pre>
+                          </details>
+                        )}
+                        {m.status === "interrupted" && (
+                          <small className="fk-interrupted">任务已中断</small>
+                        )}
+                        {m.content && m.role === "assistant" && (
+                          <button
+                            className="fk-copy"
+                            aria-label="复制回复"
+                            onClick={() =>
+                              void navigator.clipboard.writeText(m.content)
+                            }
+                          >
+                            <Icon name="copy" />
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  ))
+                )}
+                <div ref={bottom} />
+              </div>
+            </div>
+            <div className="fk-composer-wrap">
+              {alert}
+              {approval && (
+                <div
+                  className="fk-approval"
+                  role="alertdialog"
+                  aria-label="操作授权"
+                >
+                  <strong>需要你确认：{approval.operation}</strong>
+                  <pre>{operationText(approval.detail || "")}</pre>
+                  <div>
+                    <button
+                      onClick={() =>
+                        void action(async () => {
+                          await invoke("flow_control", {
+                            message: { id: approval.id, allow: false },
+                          });
+                          setApproval(null);
+                        })
+                      }
+                    >
+                      拒绝
+                    </button>
+                    <button
+                      className="fk-primary"
+                      onClick={() =>
+                        void action(async () => {
+                          await invoke("flow_control", {
+                            message: { id: approval.id, allow: true },
+                          });
+                          setApproval(null);
+                        })
+                      }
+                    >
+                      仅允许这一次
+                    </button>
+                  </div>
+                </div>
+              )}
+              {status && (
+                <div className="fk-run-status">
+                  <i />
+                  {status}
+                </div>
+              )}
+              <div className="fk-composer">
+                <textarea
+                  aria-label="输入消息"
+                  placeholder="给 FlowKey 发消息，或描述你想完成的工作…"
+                  rows={3}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing
+                    ) {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                  disabled={busy}
+                />
+                <div className="fk-composer-tools">
+                  <div>
+                    <button
+                      className="fk-icon"
+                      title="添加文本文件"
+                      aria-label="添加文本文件"
+                      disabled={busy}
+                      onClick={() => void action(attach)}
+                    >
+                      <Icon name="attach" />
+                    </button>
+                    <button
+                      className="fk-pill"
+                      onClick={() => setPromptMenu((v) => !v)}
+                      disabled={busy}
+                    >
+                      提示词
+                    </button>
+                    <button
+                      className="fk-pill"
+                      onClick={() => setSettings("Skill 市场")}
+                    >
+                      Skills
+                    </button>
+                    {instruction && (
+                      <span className="fk-instruction">
+                        已应用提示词
+                        <button
+                          aria-label="移除提示词"
+                          onClick={() => setInstruction("")}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    className="fk-send"
+                    aria-label={busy ? "停止任务" : "发送消息"}
+                    disabled={!busy && (!draft.trim() || !model)}
+                    onClick={() => {
+                      if (busy)
+                        void invoke("flow_control", {
+                          message: { type: "cancel" },
+                        }).catch((e) => setError(String(e)));
+                      else void send();
+                    }}
+                  >
+                    <Icon name={busy ? "stop" : "send"} />
+                  </button>
+                </div>
+                {promptMenu && (
+                  <div className="fk-prompt-popover">
+                    <strong>选择提示词</strong>
+                    {prompts.map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={() => {
+                          setInstruction(p.content);
+                          setPromptMenu(false);
+                          setDraft((v) => v || p.content);
+                        }}
+                      >
+                        {p.title}
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => {
+                        setSettings("提示词管理");
+                        setPromptMenu(false);
+                      }}
+                    >
+                      管理提示词 →
+                    </button>
+                  </div>
+                )}
+              </div>
+              <p className="fk-composer-note">
+                FlowKey 可以操作所选工作文件夹。请核对执行请求和重要结果。
+              </p>
+            </div>
+          </main>
+        </div>
+      )}
+      {settings && (
+        <div
+          className="fk-modal-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSettings("");
+          }}
+        >
+          <section
+            className="fk-settings"
+            role="dialog"
+            aria-modal="true"
+            aria-label="FlowKey 设置"
+          >
+            <nav>
+              <h2>设置</h2>
+              {[
+                "使用统计",
+                "卡密兑换",
+                "提示词管理",
+                "Skill 市场",
+                "通用与关于",
+              ].map((s) => (
+                <button
+                  key={s}
+                  className={settings === s ? "active" : ""}
+                  onClick={() => {
+                    setSettings(s);
+                    setError("");
+                    setNotice("");
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
+              <div className="fk-settings-brand">
+                <Mark small />
+                FlowKey
+              </div>
+            </nav>
+            <div className="fk-settings-content">
+              <header>
+                <h2>{settings}</h2>
+                <button
+                  className="fk-icon"
+                  aria-label="关闭设置"
+                  onClick={() => setSettings("")}
+                >
+                  <Icon name="close" />
+                </button>
+              </header>
+              {alert}
+              {settings === "使用统计" && (
+                <>
+                  <p className="fk-note">
+                    仅包含本程序记录的调用，不显示金额。中断任务的用量可能不完整。
+                  </p>
+                  <div className="fk-tabs">
+                    {[1, 7, 30].map((d) => (
+                      <button
+                        className={days === d ? "active" : ""}
+                        key={d}
+                        onClick={() => setDays(d)}
+                      >
+                        {d === 1 ? "近 24 小时" : `近 ${d} 天`}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fk-stat-grid">
+                    {[
+                      ["输入 Token", usage.reduce((a, v) => a + v.input, 0)],
+                      ["输出 Token", usage.reduce((a, v) => a + v.output, 0)],
+                      ["任务数", usage.reduce((a, v) => a + v.tasks, 0)],
+                    ].map(([label, n]) => (
+                      <div key={String(label)}>
+                        <span>{label}</span>
+                        <strong>{Number(n).toLocaleString()}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  <table className="fk-table">
+                    <thead>
+                      <tr>
+                        <th>模型</th>
+                        <th>缓存读取</th>
+                        <th>任务</th>
+                        <th>用量不完整</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {usage.map((u) => (
+                        <tr key={u.model}>
+                          <td>{u.model}</td>
+                          <td>{u.cached.toLocaleString()}</td>
+                          <td>{u.tasks}</td>
+                          <td>{u.incomplete || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {!usage.length && (
+                    <div className="fk-empty">
+                      还没有使用记录，开始第一条对话吧。
+                    </div>
+                  )}
+                </>
+              )}
+              {settings === "卡密兑换" && (
+                <>
+                  <div className="fk-configured">
+                    <Icon name="check" />
+                    已配置卡密 · 凭据保存在本机
+                  </div>
+                  {activationForm}
+                </>
+              )}
+              {settings === "提示词管理" && (
+                <>
+                  <div className="fk-settings-toolbar">
+                    <p className="fk-note">保存常用指令，让每次工作更顺手。</p>
+                    <button
+                      className="fk-primary"
+                      onClick={() =>
+                        setPromptEdit({ id: uid(), title: "", content: "" })
+                      }
+                    >
+                      新建提示词
+                    </button>
+                  </div>
+                  <div className="fk-prompt-file-actions">
+                    <button
+                      disabled={working}
+                      onClick={() =>
+                        void action(async () => {
+                          const path = await open({
+                            multiple: false,
+                            filters: [
+                              { name: "提示词 JSON", extensions: ["json"] },
+                            ],
+                          });
+                          if (typeof path === "string") {
+                            const result = await invoke<{ prompts: Prompt[] }>(
+                              "flow_prompt_file",
+                              { path, export: false },
+                            );
+                            setPrompts((p) => [...result.prompts, ...p]);
+                            setNotice(
+                              `已导入 ${result.prompts.length} 条提示词`,
+                            );
+                          }
+                        })
+                      }
+                    >
+                      导入 JSON
+                    </button>
+                    <button
+                      disabled={working || !prompts.length}
+                      onClick={() =>
+                        void action(async () => {
+                          const path = await saveFile({
+                            defaultPath: "FlowKey-prompts.json",
+                            filters: [
+                              { name: "提示词 JSON", extensions: ["json"] },
+                            ],
+                          });
+                          if (path) {
+                            await invoke("flow_prompt_file", {
+                              path,
+                              export: true,
+                            });
+                            setNotice("提示词已导出");
+                          }
+                        })
+                      }
+                    >
+                      导出 JSON
+                    </button>
+                  </div>
+                  {promptEdit && (
+                    <form
+                      className="fk-editor"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void action(savePrompt);
+                      }}
+                    >
+                      <input
+                        aria-label="提示词名称"
+                        placeholder="提示词名称"
+                        required
+                        value={promptEdit.title}
+                        maxLength={100}
+                        onChange={(e) =>
+                          setPromptEdit({
+                            ...promptEdit,
+                            title: e.target.value,
+                          })
+                        }
+                      />
+                      <textarea
+                        aria-label="提示词内容"
+                        placeholder="输入提示词内容…"
+                        rows={7}
+                        required
+                        value={promptEdit.content}
+                        onChange={(e) =>
+                          setPromptEdit({
+                            ...promptEdit,
+                            content: e.target.value,
+                          })
+                        }
+                      />
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setPromptEdit(null)}
+                        >
+                          取消
+                        </button>
+                        <button className="fk-primary" disabled={working}>
+                          保存
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                  {prompts.map((p) => (
+                    <div className="fk-library-card" key={p.id}>
+                      <strong>{p.title}</strong>
+                      <p>{p.content.slice(0, 160)}</p>
+                      <div>
+                        <button onClick={() => setPromptEdit(p)}>编辑</button>
+                        <button
+                          onClick={() =>
+                            void action(async () => {
+                              await invoke("flow_delete", {
+                                kind: "prompt",
+                                id: p.id,
+                              });
+                              setPrompts((v) => v.filter((x) => x.id !== p.id));
+                            })
+                          }
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {!prompts.length && !promptEdit && (
+                    <div className="fk-empty">
+                      把常用的工作方式，保存成一条提示词。
+                    </div>
+                  )}
+                </>
+              )}
+              {settings === "Skill 市场" && (
+                <>
+                  <p className="fk-note">
+                    扩展 FlowKey
+                    的工作能力。技能仅安装到本程序；启用前请核对来源和内容。
+                  </p>
+                  <div className="fk-skill-search">
+                    <input
+                      aria-label="技能仓库"
+                      value={repo}
+                      onChange={(e) => setRepo(e.target.value)}
+                      placeholder="owner/repo"
+                    />
+                    <button
+                      disabled={working}
+                      onClick={() =>
+                        void action(async () =>
+                          setDiscovery(
+                            await invoke("flow_skill_discover", { repo }),
+                          ),
+                        )
+                      }
+                    >
+                      {working ? "读取中…" : "发现技能"}
+                    </button>
+                    <button
+                      disabled={working || busy}
+                      onClick={() => void action(importSkill)}
+                    >
+                      导入 ZIP
+                    </button>
+                  </div>
+                  {discovery && (
+                    <div className="fk-discovery">
+                      <h3>发现 · {discovery.paths.length} 个技能</h3>
+                      {discovery.paths.map((path) => (
+                        <div key={path}>
+                          <span>{path.split("/").at(-1)}</span>
+                          <button
+                            disabled={working || busy}
+                            onClick={() =>
+                              void action(async () => {
+                                const result = await invoke<{
+                                  skills: Skill[];
+                                }>("flow_skill_install", {
+                                  repo: discovery.repo,
+                                  sha: discovery.sha,
+                                  path,
+                                });
+                                setSkills(result.skills);
+                                setNotice(
+                                  "技能已加入技能库，启用后将在新任务中生效",
+                                );
+                              })
+                            }
+                          >
+                            安装
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <h3>已安装</h3>
+                  {skills.map((s) => (
+                    <div className="fk-library-card" key={s.id}>
+                      <strong>{s.id}</strong>
+                      <p>{s.description.slice(0, 240)}</p>
+                      <div>
+                        <button
+                          disabled={working || busy}
+                          onClick={() =>
+                            void action(async () =>
+                              setSkills(
+                                await invoke("flow_skill_toggle", {
+                                  id: s.id,
+                                  enabled: !s.enabled,
+                                }),
+                              ),
+                            )
+                          }
+                        >
+                          {s.enabled ? "停用" : "启用"}
+                        </button>
+                        <button
+                          disabled={working || busy || s.enabled}
+                          onClick={() =>
+                            void action(async () =>
+                              setSkills(
+                                await invoke("flow_skill_remove", { id: s.id }),
+                              ),
+                            )
+                          }
+                        >
+                          卸载
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {!skills.length && (
+                    <div className="fk-empty">
+                      还没有安装技能。网络不可用时，也可以导入 ZIP。
+                    </div>
+                  )}
+                </>
+              )}
+              {settings === "通用与关于" && (
+                <>
+                  <div className="fk-about">
+                    <Mark />
+                    <h1>FlowKey</h1>
+                    <p>让想法，变成现实。</p>
+                    <small>
+                      版本 {snapshot?.version} · 运行组件{" "}
+                      {snapshot?.runtimeVersion}
+                    </small>
+                  </div>
+                  <label className="fk-setting-row">
+                    外观
+                    <select
+                      aria-label="外观"
+                      value={theme}
+                      onChange={(e) => setTheme(e.target.value)}
+                    >
+                      <option value="light">浅色</option>
+                      <option value="dark">深色</option>
+                    </select>
+                  </label>
+                  <div className="fk-setting-row">
+                    <span>
+                      运行组件
+                      <span className="fk-note">
+                        随安装包离线提供，无需 Node.js
+                      </span>
+                    </span>
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        setSettings("");
+                        void initialize();
+                      }}
+                    >
+                      检查与修复
+                    </button>
+                  </div>
+                  <p className="fk-note">
+                    本机对话与应用配置独立保存。退出不会删除工作文件夹。
+                  </p>
+                </>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

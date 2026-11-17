@@ -22,8 +22,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         desktop: "index.html",
-        account: "account.html",
-        admin: "admin.html",
       },
     },
   },
