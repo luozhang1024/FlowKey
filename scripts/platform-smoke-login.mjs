@@ -137,9 +137,7 @@ export async function signIntoSmokePlatform(page, url, output) {
   await expect(
     page.getByRole("button", { name: "打开导航", exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "\u6211\u7684\u94b1\u5305", exact: true })
-    .click();
+  await page.locator(".studio-subscription-link").click();
   await expect(
     page.locator(".wallet-page").getByRole("heading", {
       name: "\u6211\u7684\u94b1\u5305",
