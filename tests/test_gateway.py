@@ -74,6 +74,133 @@ def completion(request):
         'usage':{'prompt_tokens':100,'completion_tokens':20,'prompt_tokens_details':{'cached_tokens':40}}})
 
 
+def reference_pricing(**changes):
+    return {'currency': 'USD', 'exchange_rate_micros': 7000000, 'discount_bps': 5000,
+            'input_rate': 2000000, 'output_rate': 10000000, 'cache_read_rate': 100000,
+            'cache_write_rate': 0, 'source_url': 'https://example.test/official-pricing',
+            'verified_on': '2026-01-01', **changes}
+
+
+def test_cny_source_note_and_half_price_publication(env):
+    _, c, _, member, _ = env
+    fund(env)
+    route, _ = model(env, pricing=reference_pricing(currency='CNY', exchange_rate_micros=1000000,
+        cache_write_rate=2500000, source_url='', source_note='Operator supplied CNY quotation'))
+    assert [route[k] for k in ('input_rate', 'output_rate', 'cache_read_rate', 'cache_write_rate')] == [1000000, 5000000, 50000, 1250000]
+    assert c.get('/models', headers=member).json()[0]['input_rate'] == 1000000
+
+
+def test_reference_import_exact_provider_and_no_implicit_save(env):
+    from backend.reference_pricing import parse_reference
+    from fastapi import HTTPException
+    cost = {'input': 2, 'output': 10, 'cache_read': .1, 'cache_write': 2.5, 'tiers': [{}]}
+    catalog = {'openai': {'models': {'sample': {'cost': cost}}}}
+    reference = parse_reference(catalog, 'sample', 'codex')
+    assert reference['currency'] == 'USD' and reference['input_rate'] == 2000000
+    assert reference['cache_write_rate'] == 2500000 and reference['has_tiers']
+    for model_id, tool in [('sample-alias', 'codex'), ('sample', 'claude')]:
+        with pytest.raises(HTTPException) as error:
+            parse_reference(catalog, model_id, tool)
+        assert error.value.status_code == 404
+    for value in [True, -1, 'NaN', None]:
+        with pytest.raises(HTTPException):
+            parse_reference({'openai': {'models': {'sample': {'cost': {**cost, 'input': value}}}}}, 'sample', 'codex')
+    _, c, admin, member, _ = env
+    assert c.get('/admin/pricing/reference?model=sample&tool=codex', headers=member).status_code == 403
+    with patch('backend.reference_pricing.fetch_reference', return_value=reference):
+        assert c.get('/admin/pricing/reference?model=sample&tool=codex', headers=admin).json() == reference
+    assert c.get('/admin/models', headers=admin).json() == []
+
+
+def test_reference_fetch_has_fixed_destination_no_credentials_and_safe_failure():
+    from backend.reference_pricing import fetch_reference, SOURCE
+    from fastapi import HTTPException
+    client_type = httpx.Client
+    def handler(request):
+        assert str(request.url) == SOURCE
+        assert 'authorization' not in request.headers
+        return httpx.Response(200, json={'openai': {'models': {'sample': {'cost': {'input': 2, 'output': 10}}}}})
+    def factory(**kwargs):
+        assert kwargs == {'timeout': 20, 'trust_env': False, 'follow_redirects': False}
+        return client_type(transport=httpx.MockTransport(handler))
+    with patch('backend.reference_pricing.httpx.Client', side_effect=factory):
+        assert fetch_reference('sample', 'codex')['cache_read_rate'] == 0
+    with patch('backend.reference_pricing.httpx.Client', side_effect=httpx.ConnectError('offline')):
+        with pytest.raises(HTTPException) as error:
+            fetch_reference('sample', 'codex')
+        assert error.value.status_code == 502
+
+
+def route_write(route):
+    fields = ('id', 'name', 'tool', 'base_url', 'model', *('input_rate', 'output_rate', 'cache_read_rate', 'cache_write_rate'),
+              'enabled', 'max_output', 'use_platform_proxy')
+    return {key: route[key] for key in fields}
+
+
+def test_official_discount_is_server_calculated_and_old_bills_keep_snapshot(env):
+    app, c, admin, member, _ = env
+    fund(env)
+    route, key = model(env, pricing=reference_pricing())
+    assert route['input_rate'] == 7000000
+    assert route['output_rate'] == 35000000
+    assert route['cache_read_rate'] == 350000
+    assert route['cache_write_rate'] == 0
+    assert 'pricing' not in c.get('/models', headers=member).json()[0]
+    with mock_upstream(completion):
+        assert invoke(env, key).status_code == 200
+    with app.state.database.connect() as db:
+        original = dict(db.execute('SELECT * FROM model_requests').fetchone())
+    changed = c.post('/admin/models', headers=admin, json={**route_write(route), 'pricing': reference_pricing(discount_bps=8000)})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()['input_rate'] == 11200000
+    assert changed.json()['version'] == route['version'] + 1
+    with app.state.database.connect() as db:
+        previous = dict(db.execute('SELECT * FROM model_requests').fetchone())
+    assert previous['price_snapshot'] == original['price_snapshot']
+    assert previous['cost'] == original['cost']
+    # Old clients cannot accidentally replace a percentage with stale manual rates.
+    preserved = c.post('/admin/models', headers=admin, json=route_write(route))
+    assert preserved.json()['input_rate'] == 11200000
+    assert preserved.json()['pricing']['discount_bps'] == 8000
+    manual = c.post('/admin/models', headers=admin, json={**route_write(route), 'pricing': None})
+    assert manual.json()['pricing'] is None
+    assert manual.json()['input_rate'] == route['input_rate']
+
+
+@pytest.mark.parametrize('changes,status', [
+    ({'discount_bps': 0}, 422), ({'discount_bps': 10001}, 422),
+    ({'exchange_rate_micros': 0}, 422), ({'currency': 'EUR'}, 422),
+    ({'currency': 'CNY'}, 400), ({'verified_on': '2026-02-30'}, 400),
+    ({'verified_on': '2999-01-01'}, 400), ({'source_url': 'http://example.test'}, 400),
+    ({'verified_on': ''}, 400), ({'source_url': ''}, 400),
+])
+def test_official_discount_rejects_invalid_or_unverified_publication(env, changes, status):
+    _, c, admin, *_ = env
+    fund(env)
+    route, _ = model(env)
+    response = c.post('/admin/models', headers=admin, json={**route_write(route), 'pricing': reference_pricing(**changes)})
+    assert response.status_code == status, response.text
+
+
+def test_discount_rounding_and_legacy_database_migration(tmp_path):
+    from backend.gateway import DiscountPricing, discounted_rates
+    from backend.db import Database
+    import sqlite3
+    value = discounted_rates(DiscountPricing(**reference_pricing(currency='CNY', exchange_rate_micros=1000000,
+        input_rate=3, output_rate=5, cache_read_rate=1)))
+    assert value == {'input_rate': 2, 'output_rate': 3, 'cache_read_rate': 1, 'cache_write_rate': 0}
+    path = str(tmp_path / 'old.sqlite3')
+    # The checked-in original schema represents a deployed database predating pricing metadata.
+    from pathlib import Path
+    with sqlite3.connect(path) as db:
+        db.executescript(Path('backend/schema.sql').read_text(encoding='utf-8'))
+    database = Database(path)
+    Database(path)  # Restart is idempotent.
+    with database.connect() as db:
+        columns = {row['name'] for row in db.execute('PRAGMA table_info(model_routes)')}
+    assert {'pricing', 'use_platform_proxy'} <= columns
+
+
 def test_platform_egress_is_private_required_and_used(env):
     app, c, admin, member, _ = env
     fund(env)

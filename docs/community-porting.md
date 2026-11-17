@@ -23,6 +23,10 @@
 | 记录编号 | 来源 PR / 完整 SHA / 文件 | 权利人与前置依赖 | 许可或独立商业授权依据 | 证据引用（受限位置） | 核查人 / 日期 | 状态与企业版提交 |
 | --- | --- | --- | --- | --- | --- | --- |
 
+## 2026-11-17 计价行为参考
+
+按用户要求阅读 `D:/Tools/new-api-main` 的 `setting/ratio_setting/model_ratio.go`、`setting/operation_setting/payment_setting_old.go`、`controller/ratio_sync.go` 与 `setting/billing_setting/builtin_billing.go`，仅研究价格表、倍率、可配置汇率及参考源导入的行为。未移植任何提交、代码、表达式或内置价格表。企业版折扣计算、校验、数据迁移、参考源客户端和管理界面均独立实现，无 New API 代码依赖。公开价格事实通过 models.dev 的 HTTPS API 按需读取并注明来源；不将其标记为官网实时验证价，不复制其目录到源码。未纳入外部社区贡献。
+
 ## 2026-11-16 管理后台页面组织参考
 
 按用户要求查看本机 `D:/Tools/new-api-main` 的导航与仪表盘模块组织。该项目为 AGPL，本次只参考通用的侧栏导航、数据概览、套餐表格和设置分区方式；未复制、移植其源码、样式、图标或文字资产。`src/AdminDashboard.tsx`、`src/admin.css` 及新增后端管理接口为本次独立实现，不依赖 New API 源码。微信、支付宝收款图片使用本仓库已有 `image/` 文件。New API 模型网关的后续接入应另行审查部署方式与许可边界。

@@ -2,12 +2,25 @@ import React, { useEffect, useState } from "react";
 import { platform } from "../shared/platformApi";
 import { ModelRoute } from "../shared/gatewayContracts";
 import { WalletSummary, usageState, yuan } from "../shared/gatewayContracts";
+interface Pricing {
+  currency: "CNY" | "USD";
+  exchange_rate_micros: number;
+  discount_bps: number;
+  input_rate: number;
+  output_rate: number;
+  cache_read_rate: number;
+  cache_write_rate: number;
+  source_url: string;
+  source_note: string;
+  verified_on: string;
+}
 interface Route extends ModelRoute {
   base_url: string;
   enabled: boolean;
   has_key: boolean;
   has_proxy: boolean;
   use_platform_proxy: boolean;
+  pricing: Pricing | null;
 }
 interface Usage {
   id: string;
@@ -43,6 +56,7 @@ const empty = () => ({
   max_output: 4096,
   proxy_mode: "platform",
   use_platform_proxy: true,
+  pricing: null as Pricing | null,
 });
 export function GatewayAdmin({
   section,
@@ -209,6 +223,11 @@ export function GatewayAdmin({
                       <td>{r.model}</td>
                       <td>
                         {yuan(r.input_rate)} / {yuan(r.output_rate)}
+                        {r.pricing && (
+                          <small>
+                            参考基准价 × {r.pricing.discount_bps / 1000} 折
+                          </small>
+                        )}
                       </td>
                       <td>
                         {yuan(r.cache_read_rate)} / {yuan(r.cache_write_rate)}
@@ -475,6 +494,194 @@ export function GatewayAdmin({
                 />
               </label>
               <label>
+                计价方式
+                <select
+                  aria-label="计价方式"
+                  value={editing.pricing ? "discount" : "manual"}
+                  onChange={(event) =>
+                    setEditing({
+                      ...editing,
+                      pricing:
+                        event.target.value === "discount"
+                          ? {
+                              currency: "CNY",
+                              exchange_rate_micros: 1000000,
+                              discount_bps: 5000,
+                              input_rate: 0,
+                              output_rate: 0,
+                              cache_read_rate: 0,
+                              cache_write_rate: 0,
+                              source_url: "",
+                              source_note: "",
+                              verified_on: "",
+                            }
+                          : null,
+                    })
+                  }
+                >
+                  <option value="manual">手动设置销售单价</option>
+                  <option value="discount">参考基准价 × 折扣</option>
+                </select>
+              </label>
+              {editing.pricing && (
+                <>
+                  <label>
+                    基准价格币种
+                    <select
+                      aria-label="基准价格币种"
+                      value={editing.pricing.currency}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          pricing: {
+                            ...editing.pricing!,
+                            currency: event.target.value as "CNY" | "USD",
+                            exchange_rate_micros:
+                              event.target.value === "CNY"
+                                ? 1000000
+                                : editing.pricing!.exchange_rate_micros,
+                          },
+                        })
+                      }
+                    >
+                      <option value="CNY">人民币 CNY</option>
+                      <option value="USD">美元 USD</option>
+                    </select>
+                  </label>
+                  <label>
+                    换算汇率（1 单位外币兑人民币）
+                    <input
+                      required
+                      type="number"
+                      min="0.000001"
+                      max="1000"
+                      step="0.000001"
+                      disabled={editing.pricing.currency === "CNY"}
+                      value={editing.pricing.exchange_rate_micros / 1e6}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          pricing: {
+                            ...editing.pricing!,
+                            exchange_rate_micros: Math.round(
+                              Number(event.target.value) * 1e6,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    销售折扣（折，5 表示五折）
+                    <input
+                      required
+                      type="number"
+                      min="0.001"
+                      max="10"
+                      step="0.001"
+                      value={editing.pricing.discount_bps / 1000}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          pricing: {
+                            ...editing.pricing!,
+                            discount_bps: Math.round(
+                              Number(event.target.value) * 1000,
+                            ),
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    参考价格来源
+                    <input
+                      type="url"
+                      required={
+                        editing.enabled && !editing.pricing.source_note.trim()
+                      }
+                      placeholder="https://参考价格页面"
+                      value={editing.pricing.source_url}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          pricing: {
+                            ...editing.pricing!,
+                            source_url: event.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    价格来源说明
+                    <input
+                      maxLength={500}
+                      placeholder="可填写人工核对的报价或截图来源"
+                      value={editing.pricing.source_note}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          pricing: {
+                            ...editing.pricing!,
+                            source_note: event.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy || !editing.model}
+                    onClick={() =>
+                      void run(async () => {
+                        const { has_tiers, ...reference } =
+                          await platform.request<
+                            Pricing & { has_tiers: boolean }
+                          >(
+                            `/admin/pricing/reference?tool=${encodeURIComponent(editing.tool)}&model=${encodeURIComponent(editing.model)}`,
+                          );
+                        setEditing({
+                          ...editing,
+                          pricing: {
+                            ...reference,
+                            discount_bps: editing.pricing!.discount_bps,
+                            exchange_rate_micros:
+                              editing.pricing!.currency === "USD"
+                                ? editing.pricing!.exchange_rate_micros
+                                : reference.exchange_rate_micros,
+                          },
+                        });
+                        setNotice(
+                          has_tiers
+                            ? "已读取标准参考价；该模型另有分档价格，本平台按当前固定单价计费。请核对后保存。"
+                            : "已读取 models.dev 参考价，请核对币种、汇率及价格后保存。",
+                        );
+                      })
+                    }
+                  >
+                    读取模型参考价
+                  </button>
+                  <label>
+                    价格核对日期
+                    <input
+                      type="date"
+                      required={editing.enabled}
+                      value={editing.pricing.verified_on}
+                      onChange={(event) =>
+                        setEditing({
+                          ...editing,
+                          pricing: {
+                            ...editing.pricing!,
+                            verified_on: event.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                </>
+              )}
+              <label>
                 出口策略
                 <select
                   aria-label="出口策略"
@@ -513,9 +720,16 @@ export function GatewayAdmin({
                 ] as const
               ).map(([key, label]) => (
                 <label key={key}>
-                  {label}（元 / 百万 Token）
+                  {editing.pricing
+                    ? `基准${label}（${editing.pricing.currency} / 百万 Token）`
+                    : `${label}（元 / 百万 Token）`}
                   <input
                     type="number"
+                    aria-label={
+                      editing.pricing
+                        ? `基准${label}（${editing.pricing.currency} / 百万 Token）`
+                        : `${label}（元 / 百万 Token）`
+                    }
                     min={
                       key === "input_rate" || key === "output_rate"
                         ? "0.000001"
@@ -523,11 +737,38 @@ export function GatewayAdmin({
                     }
                     step="0.000001"
                     required
-                    value={editing[key]}
+                    value={
+                      editing.pricing
+                        ? editing.pricing[key] / 1e6
+                        : editing[key]
+                    }
                     onChange={(e) =>
-                      setEditing({ ...editing, [key]: Number(e.target.value) })
+                      setEditing(
+                        editing.pricing
+                          ? {
+                              ...editing,
+                              pricing: {
+                                ...editing.pricing,
+                                [key]: Math.round(Number(e.target.value) * 1e6),
+                              },
+                            }
+                          : { ...editing, [key]: Number(e.target.value) },
+                      )
                     }
                   />
+                  {editing.pricing && (
+                    <small>
+                      折后售价：¥
+                      {(
+                        ((((editing.pricing[key] / 1e6) *
+                          editing.pricing.exchange_rate_micros) /
+                          1e6) *
+                          editing.pricing.discount_bps) /
+                        10000
+                      ).toFixed(6)}{" "}
+                      / 百万 Token
+                    </small>
+                  )}
                 </label>
               ))}
               <label>
@@ -564,6 +805,8 @@ export function GatewayAdmin({
               </label>
             </div>
             <p className="gateway-admin-note">
+              {editing.pricing &&
+                "参考价格与汇率由管理员核对更新；修改折扣仅影响新请求，历史账单使用原价格快照。"}
               Codex 上游必须支持 Responses，Claude Code 必须支持 Anthropic
               Messages，DeepSeek 使用 Chat
               Completions。密钥和代理密码不会回传前台。

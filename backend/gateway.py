@@ -6,6 +6,8 @@ an operator reconciles them; reconnects never replay a model request.
 import asyncio
 import json
 import secrets
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlsplit
 
 import httpx
@@ -76,6 +78,34 @@ class Recharge(Strict):
     idempotency_key: str = Field(min_length=16, max_length=128)
 
 
+RATE_KEYS = ('input_rate', 'output_rate', 'cache_read_rate', 'cache_write_rate')
+
+
+class DiscountPricing(Strict):
+    # Micro-units of the source currency per million tokens.
+    currency: str = Field(pattern='^(CNY|USD)$')
+    exchange_rate_micros: int = Field(ge=1, le=1000000000)
+    discount_bps: int = Field(default=5000, ge=1, le=10000)
+    input_rate: int = Field(ge=1, le=1000000000000)
+    output_rate: int = Field(ge=1, le=1000000000000)
+    cache_read_rate: int = Field(ge=0, le=1000000000000)
+    cache_write_rate: int = Field(ge=0, le=1000000000000)
+    source_url: str = Field(default='', max_length=1000)
+    source_note: str = Field(default='', max_length=500)
+    verified_on: str = Field(default='', max_length=10)
+
+
+def discounted_rates(pricing):
+    if pricing.currency == 'CNY' and pricing.exchange_rate_micros != MICROS:
+        raise HTTPException(400, '人民币参考价的换算汇率必须为 1')
+    rates = {key: int((Decimal(getattr(pricing, key)) * pricing.exchange_rate_micros *
+                      pricing.discount_bps / (MICROS * 10000)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+             for key in RATE_KEYS}
+    if any(rates[key] < 1 for key in ('input_rate', 'output_rate')) or any(value > 1000000000000 for value in rates.values()):
+        raise HTTPException(400, '折后单价超出有效范围，请检查参考价格、汇率和折扣')
+    return rates
+
+
 class Route(Strict):
     id: str = Field(default='', max_length=64, pattern=r'^[a-zA-Z0-9_-]*$')
     name: str = Field(min_length=1, max_length=100)
@@ -85,6 +115,7 @@ class Route(Strict):
     api_key: str = Field(default='', max_length=4096)
     proxy_url: str | None = Field(default=None, max_length=2048)
     use_platform_proxy: bool = False
+    pricing: DiscountPricing | None = None
     # All rates are micro-CNY per ONE MILLION tokens, not per token.
     input_rate: int = Field(ge=1, le=1000000000000)
     output_rate: int = Field(ge=1, le=1000000000000)
@@ -122,6 +153,7 @@ def public_route(row, admin=False):
     if admin:
         value.update(base_url=row['base_url'], enabled=bool(row['enabled']), has_key=bool(row['secret']), has_proxy=bool(row['proxy_secret']))
         value['use_platform_proxy'] = bool(row['use_platform_proxy'])
+        value['pricing'] = json.loads(row['pricing']) if row['pricing'] else None
     return value
 
 
@@ -214,6 +246,11 @@ def install_gateway(app, database, settings, current_user, admin_reader, admin, 
         with database.connect() as db:
             return [public_route(r, True) for r in db.execute('SELECT * FROM model_routes ORDER BY tool,name')]
 
+    @app.get('/admin/pricing/reference')
+    def pricing_reference(model: str, tool: str, user=Depends(admin_reader)):
+        from .reference_pricing import fetch_reference
+        return fetch_reference(model, tool)
+
     @app.get('/admin/settings/egress')
     def egress_settings(user=Depends(admin_reader)):
         with database.connect() as db:
@@ -248,22 +285,42 @@ def install_gateway(app, database, settings, current_user, admin_reader, admin, 
             old = db.execute('SELECT * FROM model_routes WHERE id=?', (body.id,)).fetchone() if body.id else None
             if body.id and not old:
                 raise HTTPException(404, '模型配置不存在')
+            pricing = body.pricing
+            # Older clients omit pricing; preserve the configured pricing policy.
+            if 'pricing' not in body.model_fields_set and old and old['pricing']:
+                pricing = DiscountPricing.model_validate(json.loads(old['pricing']))
+            rates = discounted_rates(pricing) if pricing else {key: getattr(body, key) for key in RATE_KEYS}
+            if pricing:
+                if pricing.source_url:
+                    source = urlsplit(pricing.source_url)
+                    if source.scheme != 'https' or not source.hostname or source.username or source.password:
+                        raise HTTPException(400, '参考价格来源须为不含凭据的 HTTPS 地址')
+                if pricing.verified_on:
+                    try:
+                        checked = date.fromisoformat(pricing.verified_on)
+                        if checked > date.today():
+                            raise ValueError()
+                    except ValueError:
+                        raise HTTPException(400, '价格核对日期须为有效日期且不晚于今天') from None
+                if body.enabled and (not (pricing.source_url or pricing.source_note.strip()) or not pricing.verified_on):
+                    raise HTTPException(400, '发布折扣模型前，请填写价格来源和核对日期')
             secret = encrypt(body.api_key) if body.api_key else old['secret'] if old else ''
             proxy = encrypt(body.proxy_url) if body.proxy_url is not None else old['proxy_secret'] if old else ''
             if not secret:
                 raise HTTPException(400, '请填写上游 API 密钥')
             route_id = body.id or uid()
             values = (route_id, body.name, body.tool, body.base_url.rstrip('/'), body.model, secret, proxy,
-                      body.input_rate, body.output_rate, body.cache_read_rate, body.cache_write_rate,
+                      *(rates[key] for key in RATE_KEYS),
                       int(body.enabled), body.max_output, old['version']+1 if old else 1)
             db.execute('''INSERT INTO model_routes(id,name,tool,base_url,model,secret,proxy_secret,input_rate,output_rate,
-                cache_read_rate,cache_write_rate,enabled,max_output,version,use_platform_proxy)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                cache_read_rate,cache_write_rate,enabled,max_output,version,use_platform_proxy,pricing)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name,tool=excluded.tool,base_url=excluded.base_url,model=excluded.model,secret=excluded.secret,
                 proxy_secret=excluded.proxy_secret,input_rate=excluded.input_rate,output_rate=excluded.output_rate,
                 cache_read_rate=excluded.cache_read_rate,cache_write_rate=excluded.cache_write_rate,enabled=excluded.enabled,
-                max_output=excluded.max_output,version=excluded.version,use_platform_proxy=excluded.use_platform_proxy''',
-                (*values, int(body.use_platform_proxy)))
+                max_output=excluded.max_output,version=excluded.version,use_platform_proxy=excluded.use_platform_proxy,
+                pricing=excluded.pricing''',
+                (*values, int(body.use_platform_proxy), json.dumps(pricing.model_dump()) if pricing else None))
             audit(db, user, 'model.save', route_id)
             return public_route(db.execute('SELECT * FROM model_routes WHERE id=?', (route_id,)).fetchone(), True)
 

@@ -20,6 +20,8 @@ class Database:
             columns = {row[1] for row in db.execute('PRAGMA table_info(model_routes)')}
             if 'use_platform_proxy' not in columns:
                 db.execute('ALTER TABLE model_routes ADD COLUMN use_platform_proxy INTEGER NOT NULL DEFAULT 0')
+            if 'pricing' not in columns:
+                db.execute('ALTER TABLE model_routes ADD COLUMN pricing TEXT')
             db.commit()
         finally:
             db.close()

@@ -148,11 +148,59 @@ try {
   await form.getByLabel("发布状态", { exact: true }).selectOption("true");
   await form.getByRole("button", { name: "保存配置", exact: true }).click();
   await expect(form).toHaveCount(0);
+  // Discounted prices are computed and persisted by the API, including edits after reload.
+  await admin.getByRole("button", { name: "编辑", exact: true }).click();
+  await form.getByLabel("计价方式", { exact: true }).selectOption("discount");
+  await expect(
+    form.getByLabel("销售折扣（折，5 表示五折）", { exact: true }),
+  ).toHaveValue("5");
+  await form.getByLabel("基准价格币种", { exact: true }).selectOption("USD");
+  await form
+    .getByLabel("换算汇率（1 单位外币兑人民币）", { exact: true })
+    .fill("7");
+  await form
+    .getByLabel("基准输入单价（USD / 百万 Token）", { exact: true })
+    .fill("2");
+  await form
+    .getByLabel("基准输出单价（USD / 百万 Token）", { exact: true })
+    .fill("10");
+  await form
+    .getByLabel("基准缓存读取单价（USD / 百万 Token）", { exact: true })
+    .fill("0.1");
+  await form
+    .getByLabel("基准缓存写入单价（USD / 百万 Token）", { exact: true })
+    .fill("0");
+  await form
+    .getByLabel("参考价格来源", { exact: true })
+    .fill("https://example.test/fixture-pricing");
+  await form.getByLabel("价格核对日期", { exact: true }).fill("2026-01-01");
+  await form.getByRole("button", { name: "保存配置", exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect(
+    admin.getByRole("cell", { name: /¥7.0000 \/ ¥35.0000/ }),
+  ).toBeVisible();
+  await admin.getByRole("button", { name: "编辑", exact: true }).click();
+  await expect(
+    form.getByLabel("销售折扣（折，5 表示五折）", { exact: true }),
+  ).toHaveValue("5");
+  await form
+    .getByLabel("销售折扣（折，5 表示五折）", { exact: true })
+    .fill("6");
+  await admin.screenshot({
+    path: join(output, "admin-discount-pricing.png"),
+    fullPage: true,
+  });
+  await form.getByRole("button", { name: "保存配置", exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect(
+    admin.getByRole("cell", { name: /¥8.4000 \/ ¥42.0000/ }),
+  ).toBeVisible();
   await expect(
     admin.getByRole("cell", { name: /Codex 测试模型/ }),
   ).toBeVisible();
   // Editing must not send read-only/masked fields back into a strict write API.
   await admin.getByRole("button", { name: "编辑", exact: true }).click();
+  await form.getByLabel("计价方式", { exact: true }).selectOption("manual");
   await form
     .getByLabel("输入单价（元 / 百万 Token）", { exact: true })
     .fill("12.5");
