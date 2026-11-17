@@ -17,7 +17,7 @@ try {
     Copy-Item -LiteralPath $installer -Destination $output -Force
     & git archive --format=zip --prefix="FlowKey-$version/" -o (Join-Path $output "FlowKey-$version-source.zip") HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
-    $lines = Get-ChildItem -LiteralPath $output -File | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+    $lines = Get-ChildItem -LiteralPath $output -File | Where-Object { $_.Extension -in '.exe', '.zip' } | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
     [System.IO.File]::WriteAllLines((Join-Path $output 'SHA256SUMS.txt'), $lines, [System.Text.UTF8Encoding]::new($false))
     Write-Output "FlowKey installer: $output"
 } finally { Pop-Location }
