@@ -141,7 +141,7 @@ export async function signIntoSmokePlatform(page, url, output) {
     .getByRole("button", { name: "\u6211\u7684\u94b1\u5305", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", {
+    page.locator(".wallet-page").getByRole("heading", {
       name: "\u6211\u7684\u94b1\u5305",
       exact: true,
     }),

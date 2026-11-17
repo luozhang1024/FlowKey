@@ -13,7 +13,8 @@ import {
 if (process.platform !== "win32")
   throw new Error("Desktop smoke test requires Windows and WebView2");
 const exe = resolve(
-  process.argv[2] || "src-tauri/target/release/edge-switch-enterprise.exe",
+  process.argv.slice(2).find((argument) => !argument.startsWith("--")) ||
+    "src-tauri/target/release/edge-switch-enterprise.exe",
 );
 const { version: expectedVersion } = JSON.parse(
   await readFile(resolve("package.json"), "utf8"),
@@ -117,7 +118,7 @@ child.stderr.on("data", (d) => {
   diagnostics += d;
 });
 let browser;
-try {
+smoke: try {
   let endpoint;
   for (let i = 0; i < 120; i++) {
     if (child.exitCode !== null)
@@ -149,6 +150,32 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await signIntoSmokePlatform(page, accountService.url, output);
+  if (process.argv.includes("--login-only")) {
+    await writeFile(
+      join(output, "login-report.json"),
+      JSON.stringify(
+        {
+          version: expectedVersion,
+          passed: true,
+          checks: [
+            "default login",
+            "registration",
+            "explicit sign-in",
+            "DPAPI password memory",
+            "reload and autofill",
+            "sign-in with restored credentials",
+            "wallet navigation",
+          ],
+        },
+        null,
+        2,
+      ),
+    );
+    console.log(
+      `Desktop login smoke passed; isolated data and screenshots: ${output}`,
+    );
+    break smoke;
+  }
   const nativeTokens = await (
     await fetch(accountService.url + "/auth/login", {
       method: "POST",
@@ -627,7 +654,10 @@ try {
   ).toHaveCount(0);
   await navigate("工具安装");
   await page
-    .getByRole("switch", { name: "在模型服务中显示 Claude Code", exact: true })
+    .getByRole("switch", {
+      name: "在模型服务中显示 Claude Code",
+      exact: true,
+    })
     .click();
   await expect(visibilitySwitch).toBeChecked();
   await page
@@ -1036,7 +1066,10 @@ try {
   );
   expect(copy.icon).toBe(service.icon);
   expect(
-    await ipc("get_service_key", { profileId: profile.id, serviceId: copy.id }),
+    await ipc("get_service_key", {
+      profileId: profile.id,
+      serviceId: copy.id,
+    }),
   ).toBe("smoke-only-not-a-real-key");
   await ipc("delete_service", { profileId: profile.id, serviceId: copy.id });
   expect(JSON.stringify(snapshot)).not.toContain("smoke-only-not-a-real-key");
@@ -1088,7 +1121,10 @@ try {
     "updated-smoke-model",
   ]);
   await checkVisuals("models");
-  await ipc("delete_service", { profileId: profile.id, serviceId: service.id });
+  await ipc("delete_service", {
+    profileId: profile.id,
+    serviceId: service.id,
+  });
   expect((await ipc("snapshot")).saved_keys).not.toContain(service.id);
   await ipc("save_official", {
     profileId: profile.id,
@@ -1208,7 +1244,10 @@ try {
       shared.id,
     );
   }
-  await ipc("delete_service", { profileId: profile.id, serviceId: shared.id });
+  await ipc("delete_service", {
+    profileId: profile.id,
+    serviceId: shared.id,
+  });
   const deletedTool = toolServices.find((s) => s.tool === "opencode");
   await ipc("delete_service", {
     profileId: profile.id,
