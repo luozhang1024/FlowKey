@@ -118,9 +118,9 @@ async fn cli(
       $prompt=[Console]::In.ReadToEnd()
       if ($env:EDGE_CHAT_TOOL -eq 'codex') {
         $provider='model_providers.edge={name=''Edge Switch'',base_url='''+$env:EDGE_CHAT_ENDPOINT+'/v1'',env_key=''EDGE_MODEL_TOKEN'',wire_api=''responses'',requires_openai_auth=false}'
-        $arguments=@('exec','--json','--ephemeral','--ignore-user-config','--skip-git-repo-check','--sandbox','read-only','-c','model_provider=edge','-c',$provider,'-m',$env:EDGE_CHAT_MODEL,'-')
+        $arguments=@('exec','--json','--ephemeral','--ignore-user-config','--skip-git-repo-check','--sandbox','read-only','--disable','multi_agent','-c','web_search="disabled"','-c','model_provider=edge','-c',$provider,'-m',$env:EDGE_CHAT_MODEL,'-')
       } else {
-        $arguments=@('-p','--bare','--verbose','--output-format','stream-json','--include-partial-messages','--permission-mode','plan','--tools','Read,Glob,Grep','--strict-mcp-config','--model',$env:EDGE_CHAT_MODEL)
+        $arguments=@('-p','--bare','--setting-sources=','--verbose','--output-format','stream-json','--include-partial-messages','--permission-mode','plan','--tools','Read,Glob,Grep','--strict-mcp-config','--model',$env:EDGE_CHAT_MODEL)
       }
       $ErrorActionPreference='Continue'
       $prompt | & $tool.Source @arguments

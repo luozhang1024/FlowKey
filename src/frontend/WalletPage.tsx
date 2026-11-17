@@ -50,7 +50,7 @@ export function WalletPage({
       created_at: number;
     }[]
   >([]);
-  const [amount, setAmount] = useState("50");
+  const [amount, setAmount] = useState("9.9");
   const [method, setMethod] = useState("alipay");
   const [selected, setSelected] = useState<Order | null>(null);
   const [tab, setTab] = useState(initialTab);
@@ -209,7 +209,7 @@ export function WalletPage({
           </header>
           <label>充值金额</label>
           <div className="wallet-amounts">
-            {[50, 100, 200, 500, 1000, 2000].map((value) => (
+            {[9.9, 99, 200].map((value) => (
               <button
                 type="button"
                 key={value}

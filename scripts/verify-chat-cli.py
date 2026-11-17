@@ -12,8 +12,56 @@ import subprocess
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
+
+import httpx
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+
+# Permit direct execution from the repository's scripts directory.
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend.app import create_app
+from backend.config import Settings
 
 received = []
+
+
+def verify_gateway(project, upstream_port):
+    """Replay actual CLI request bodies through auth, validation and settlement."""
+    app = create_app(Settings(database=str(Path(project) / 'verification.sqlite3'),
+        encryption_key=Fernet.generate_key().decode(), seed_default_plans=False))
+    with TestClient(app) as client:
+        login = client.post('/auth/register', json={'email': 'cli@example.test', 'password': 'fixture-password-12345'})
+        headers = {'Authorization': 'Bearer ' + login.json()['access_token']}
+        with app.state.database.connect() as db:
+            user = db.execute('SELECT id FROM users').fetchone()[0]
+            db.execute("UPDATE users SET role='admin'")
+            db.execute("INSERT INTO wallet_entries(user_id,amount,kind,reference,created_at) VALUES (?,10000000,'recharge','fixture',1)", (user,))
+        client_type = httpx.AsyncClient
+        def upstream(request):
+            with httpx.Client(trust_env=False) as local:
+                response = local.post(f'http://127.0.0.1:{upstream_port}' + request.url.path,
+                    content=request.content, headers={'Authorization': 'Bearer loopback-fixture-token'})
+            return httpx.Response(response.status_code, content=response.content, headers={'Content-Type': response.headers['Content-Type']})
+        for tool, path in [('codex', '/v1/responses'), ('claude', '/v1/messages')]:
+            body = json.loads(Path(f'build/cli-verification/{tool}-request.json').read_text(encoding='utf-8'))
+            saved = client.post('/admin/models', headers=headers, json={
+                'name': tool, 'tool': tool, 'base_url': 'https://fixture.example/v1', 'model': 'fixture-model',
+                'api_key': 'loopback-fixture-token', 'enabled': True, 'max_output': 4096,
+                'input_rate': 1000000, 'output_rate': 5000000, 'cache_read_rate': 50000, 'cache_write_rate': 1250000})
+            assert saved.status_code == 200, saved.text
+            session = client.post('/gateway/sessions', headers=headers, json={'route_id': saved.json()['id']})
+            assert session.status_code == 200, session.text
+            with patch('backend.gateway.httpx.AsyncClient', side_effect=lambda **kw: client_type(transport=httpx.MockTransport(upstream))):
+                response = client.post(path, json=body, headers={'Authorization': 'Bearer ' + session.json()['token']})
+            assert response.status_code == 200, response.text
+            assert 'Loopback CLI reply.' in response.text
+            usage = client.get('/usage', headers=headers).json()
+            record = next(r for r in usage if r['tool'] == tool)
+            assert record['state'] == 'settled' and record['cost'] == 35, record
+            assert client.get('/wallet', headers=headers).json()['held_micros'] == 0
+            print(tool + ' actual CLI payload passed gateway validation, forwarding and exact Token settlement')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -22,6 +70,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        output = Path('build/cli-verification')
+        output.mkdir(parents=True, exist_ok=True)
+        (output / ('claude-request.json' if '/messages' in self.path else 'codex-request.json')).write_text(json.dumps(body, ensure_ascii=False), encoding='utf-8')
         received.append((self.path, self.headers.get('Authorization'), self.headers.get('x-api-key')))
         model = body.get('model', 'fixture-model')
         text = 'Loopback CLI reply.'
@@ -96,6 +147,7 @@ if __name__ == '__main__':
                     (out/(tool+'-diagnostics.txt')).write_text(result.stdout+'\n'+result.stderr,encoding='utf-8')
                     raise RuntimeError(tool+' CLI loopback verification failed; inspect ignored build/cli-verification diagnostics')
                 print(tool + ' real CLI loopback passed')
+            verify_gateway(project, server.server_port)
         assert received and all(auth == 'Bearer loopback-fixture-token' or key == 'loopback-fixture-token' for _, auth, key in received)
         print('All CLI model requests used only the fixture platform token')
     finally:
