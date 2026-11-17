@@ -1,4 +1,12 @@
-# Edge Switch Enterprise
+# FlowKey
+
+FlowKey is a Windows AI desktop assistant with a chat interface and a bundled native Codex runtime. It supports activation cards, local task execution with approvals, conversation history, model selection, token statistics without prices, prompt templates, and Skills. Customers do not need Node.js or a separate Codex installation. Credentials are protected with Windows DPAPI in an isolated FlowKey data directory.
+
+See [implementation and validation](docs/flowkey-implementation-status.md). The following content describes the previous Edge Switch product and is retained as migration history.
+
+---
+
+# Edge Switch Enterprise (historical)
 
 Private enterprise development repository for Edge Switch, using Tauri 2, Rust, React and TypeScript. It currently inherits SSH device connections, remote AI CLI installation and launch, proxy networking and model API provider management. Team permissions and fleet deployment are not implemented yet.
 

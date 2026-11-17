@@ -1,4 +1,16 @@
-# Edge Switch Enterprise
+# FlowKey
+
+FlowKey 是 Windows 本机 AI 工作助手：ChatGPT 风格聊天界面，使用卡密配置服务，由内置 Codex 读取文件、修改文件和执行经用户确认的命令。运行组件随安装包离线提供，客户无需安装 Node.js 或配置 API。
+
+当前开发版 `3.0.0-alpha.1` 支持历史会话、多模型选择、本机文件夹、使用统计（无金额）、提示词管理、Skill 市场及浅色/深色主题。主程序不再依赖旧平台账号、钱包、SSH 或板卡后台。卡密和 Codex 配置位于独立的 `%LOCALAPPDATA%/FlowKey` 数据目录，凭据由 Windows DPAPI 保护。
+
+开发：`npm install`、准备离线运行资源后 `npm run tauri dev`。构建：`npm run desktop:build`。详见 [架构与实施方案](docs/flowkey-architecture-and-implementation.md)、[实现与验证记录](docs/flowkey-implementation-status.md)。真实 API 模型兼容性需使用有效卡密验收，不能把本机回环测试等同于生产服务验证。
+
+本仓库商业许可和第三方声明继续适用。旧代码与旧数据保留供迁移参考。以下为此前 Edge Switch 阶段的历史说明，不代表当前 FlowKey 主流程。
+
+---
+
+# Edge Switch Enterprise（历史）
 
 Edge Switch 的私有企业版开发仓库，基于 Tauri 2、Rust、React 和 TypeScript。当前继承社区版的 SSH 设备连接、远程 AI CLI 安装与启动、代理网络配置以及模型 API 供应商管理能力；团队权限、批量部署等企业功能尚未实现。
 
