@@ -412,7 +412,7 @@ try {
       body: JSON.stringify(value),
     });
   });
-  await page.getByRole("tab", { name: "登录账号", exact: true }).click();
+
   await page.getByLabel("邮箱", { exact: true }).fill("ui@example.test");
   await page
     .getByLabel("密码（至少 12 位）", { exact: true })

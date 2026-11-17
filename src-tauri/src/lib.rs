@@ -5,6 +5,7 @@ mod editor;
 mod entitlements;
 mod extra_tools;
 mod local;
+mod login_memory;
 mod native_provider;
 mod native_sessions;
 mod network;
@@ -850,6 +851,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            login_memory::seal_login_password,
+            login_memory::unseal_login_password,
             chat::chat_turn,
             chat::cancel_chat,
             chat::prepare_chat_tools,

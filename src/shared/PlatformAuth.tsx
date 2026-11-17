@@ -17,6 +17,11 @@ import { WindowControls } from "./WindowControls";
 import { t } from "./i18n";
 import logo from "../../image/EdgeAI.png";
 import "./platform-auth.css";
+import {
+  readLoginMemory,
+  saveLoginMemory,
+  forgetLoginMemory,
+} from "./loginMemory";
 
 export function PlatformGate({
   children,
@@ -45,12 +50,30 @@ export function PlatformAuth({
   desktop?: boolean;
   adminOnly?: boolean;
 }) {
-  const [mode, setMode] = useState<"register" | "login">(
-    adminOnly ? "login" : "register",
-  );
+  const [mode, setMode] = useState<"register" | "login">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
+  const [remember, setRemember] = useState(false);
+  const [credentialUrl, setCredentialUrl] = useState(platform.baseUrl);
+  const editedCredentials = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    editedCredentials.current = false;
+    setEmail("");
+    setPassword("");
+    setRemember(false);
+    void readLoginMemory(credentialUrl, adminOnly).then((saved) => {
+      if (!cancelled && !editedCredentials.current) {
+        setEmail(saved.email);
+        setPassword(saved.password);
+        setRemember(saved.remember);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [credentialUrl, adminOnly]);
   const [apiUrl, setApiUrl] = useState(platform.baseUrl);
   const [config, setConfig] = useState<{
     local_auth: boolean;
@@ -150,90 +173,28 @@ export function PlatformAuth({
   return (
     <main className="platform-auth">
       <header className="platform-auth-header" data-tauri-drag-region>
-        <div className="platform-auth-brand">
-          <img src={logo} alt="" />
-          <b>
-            Edge Switch <span>Enterprise</span>
-          </b>
-        </div>
         {desktop && <WindowControls onError={setError} />}
       </header>
       <div className="platform-auth-layout">
         <section className="platform-auth-intro">
-          <span className="platform-auth-eyebrow">YOUR AI WORKSPACE</span>
-          <h1>
-            {t(
-              adminOnly
-                ? "Edge Switch 管理后台"
-                : "从一个账号，开始你的 AI 工作空间。",
-            )}
-          </h1>
-          <p>
-            {t(
-              adminOnly
-                ? "管理模型 API、出口代理、用户余额与用量计费。"
-                : "注册并登录后，充值余额，使用 Codex、DeepSeek 和 Claude Code。",
-            )}
-          </p>
-          <div className="platform-auth-tiers">
-            {["Codex", "DeepSeek", "Claude Code"].map((name, index) => (
-              <div key={name}>
-                <small>{t(index === 1 ? "模型 API" : "内嵌 CLI")}</small>
-                <strong>{name}</strong>
-              </div>
-            ))}
-          </div>
-          <p className="platform-auth-footnote">
-            {t(
-              adminOnly
-                ? "使用管理员账号登录，登录后自动加载平台数据。"
-                : "已有账号可直接登录；新用户请先完成注册。",
-            )}
-          </p>
+          <blockquote>{t("千里之行，始于足下。")}</blockquote>
         </section>
         <section className="platform-auth-card" aria-label={t("平台账号")}>
-          <div
-            className="platform-auth-tabs"
-            role="tablist"
-            aria-label={t("账号操作")}
-          >
-            {!adminOnly && (
-              <button
-                role="tab"
-                aria-selected={mode === "register"}
-                disabled={busy}
-                onClick={() => {
-                  setMode("register");
-                  setError("");
-                  setMessage("");
-                  setPassword("");
-                  setRepeat("");
-                }}
-              >
-                {t("注册账号")}
-              </button>
-            )}
-            <button
-              role="tab"
-              aria-selected={mode === "login"}
-              disabled={busy}
-              onClick={() => {
-                setMode("login");
-                setError("");
-                setMessage("");
-                setPassword("");
-                setRepeat("");
-              }}
-            >
-              {t("登录账号")}
-            </button>
+          <div className="platform-auth-brand">
+            <img src={logo} alt="" />
+            <b>
+              Edge Switch <span>Enterprise</span>
+            </b>
           </div>
+          <span className="platform-auth-context">
+            {adminOnly ? t("管理后台") : "AI WORKSPACE"}
+          </span>
           <h2>{t(mode === "register" ? "创建你的账号" : "欢迎回来")}</h2>
           <p>
             {t(
               mode === "register"
-                ? "先注册账号，再登录进入工作台。"
-                : "登录后继续对话、管理余额与工作环境。",
+                ? "创建账号，开始你的 AI 工作空间。"
+                : "登录你的工作空间。",
             )}
           </p>
           {(error || connectionError) && (
@@ -247,6 +208,7 @@ export function PlatformAuth({
             </p>
           )}
           <form
+            autoComplete="on"
             onSubmit={(e) => {
               e.preventDefault();
               void run(async () => {
@@ -283,6 +245,18 @@ export function PlatformAuth({
                       t("此账号没有管理员权限，请使用管理员账号登录。"),
                     );
                   }
+                  try {
+                    if (remember)
+                      await saveLoginMemory(
+                        api.baseUrl,
+                        adminOnly,
+                        email,
+                        password,
+                      );
+                    else forgetLoginMemory(api.baseUrl, adminOnly);
+                  } catch {
+                    setError(t("登录信息未能保存，请检查密码管理器设置。"));
+                  }
                   if (live.current && api === platform) api.setTokens(tokens);
                 }
               });
@@ -292,17 +266,22 @@ export function PlatformAuth({
               {t("邮箱")}
               <input
                 type="email"
+                name="username"
                 autoComplete="username"
                 required
                 maxLength={254}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  editedCredentials.current = true;
+                  setEmail(e.target.value);
+                }}
               />
             </label>
             <label>
               {t("密码（至少 12 位）")}
               <input
                 type="password"
+                name="password"
                 autoComplete={
                   mode === "register" ? "new-password" : "current-password"
                 }
@@ -310,7 +289,10 @@ export function PlatformAuth({
                 maxLength={256}
                 required
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  editedCredentials.current = true;
+                  setPassword(e.target.value);
+                }}
               />
             </label>
             {mode === "register" && (
@@ -327,6 +309,30 @@ export function PlatformAuth({
                 />
               </label>
             )}
+            {mode === "login" && (
+              <div className="platform-auth-memory">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(event) => {
+                      editedCredentials.current = true;
+                      setRemember(event.target.checked);
+                      if (!event.target.checked)
+                        forgetLoginMemory(platform.baseUrl, adminOnly);
+                    }}
+                  />
+                  {t("记住账号和密码")}
+                </label>
+                <small>
+                  {t(
+                    desktop
+                      ? "密码由 Windows 加密保存"
+                      : "密码由浏览器密码管理器保存",
+                  )}
+                </small>
+              </div>
+            )}
             <button
               className="primary platform-auth-submit"
               disabled={busy || config?.local_auth === false}
@@ -340,6 +346,27 @@ export function PlatformAuth({
               )}
             </button>
           </form>
+          <p className="platform-auth-switch">
+            {t(mode === "login" ? "还没有账号？" : "已有账号？")}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setMode(mode === "login" ? "register" : "login");
+                setPassword("");
+                setRepeat("");
+                setError("");
+                setMessage("");
+              }}
+            >
+              {t(mode === "login" ? "注册账号" : "登录账号")}
+            </button>
+          </p>
+          {adminOnly && mode === "register" && (
+            <p className="platform-auth-registration-note">
+              {t("注册创建普通账号，管理员权限需由平台管理员分配。")}
+            </p>
+          )}
           {config?.local_auth === false && (
             <p>{t("此平台使用统一身份服务，请通过下方入口完成注册或登录。")}</p>
           )}
@@ -389,6 +416,7 @@ export function PlatformAuth({
                 e.preventDefault();
                 void run(async () => {
                   configurePlatform(apiUrl);
+                  setCredentialUrl(platform.baseUrl);
                   setOidc(null);
                   await connect();
                 });

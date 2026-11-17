@@ -99,6 +99,13 @@ try {
     p.on("pageerror", (e) => errors.push(e.message));
   stage = "admin login";
   await admin.goto(`http://127.0.0.1:${webPort}/admin.html`);
+  await expect(
+    admin.getByRole("heading", { name: "欢迎回来", exact: true }),
+  ).toBeVisible();
+  await admin.screenshot({
+    path: join(output, "admin-login.png"),
+    fullPage: true,
+  });
   await admin.getByLabel("邮箱", { exact: true }).fill("admin@example.test");
   await admin
     .getByLabel("密码（至少 12 位）", { exact: true })
@@ -157,6 +164,29 @@ try {
   });
   stage = "register and login";
   await user.goto(`http://127.0.0.1:${webPort}/account.html`);
+  await expect(
+    user.getByRole("heading", { name: "欢迎回来", exact: true }),
+  ).toBeVisible();
+  await user.screenshot({
+    path: join(output, "user-login.png"),
+    fullPage: true,
+  });
+  await user.setViewportSize({ width: 390, height: 844 });
+  await user.screenshot({
+    path: join(output, "user-login-mobile.png"),
+    fullPage: true,
+  });
+  await expect
+    .poll(() =>
+      user.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    )
+    .toBe(true);
+  await user.setViewportSize({ width: 1440, height: 1000 });
+  await user
+    .getByRole("button", { name: "\u6ce8\u518c\u8d26\u53f7", exact: true })
+    .click();
   await user.getByLabel("邮箱", { exact: true }).fill("member@example.test");
   await user
     .getByLabel("密码（至少 12 位）", { exact: true })

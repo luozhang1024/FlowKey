@@ -73,19 +73,25 @@ export async function startSmokePlatform(output) {
 
 export async function signIntoSmokePlatform(page, url, output) {
   await expect(
-    page.getByRole("heading", { name: "创建你的账号", exact: true }),
+    page.getByRole("heading", {
+      name: "\u6b22\u8fce\u56de\u6765",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "打开导航", exact: true }),
   ).toHaveCount(0);
   await page.screenshot({
-    path: join(output, "startup-register.png"),
+    path: join(output, "startup-login.png"),
     fullPage: true,
   });
   await page.getByText("平台连接设置", { exact: true }).click();
   await page.getByLabel("平台 API 地址", { exact: true }).fill(url);
   await page.getByRole("button", { name: "连接平台", exact: true }).click();
   await expect(page.getByText("账号服务已连接", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "\u6ce8\u518c\u8d26\u53f7", exact: true })
+    .click();
   await page
     .getByLabel("邮箱", { exact: true })
     .fill("desktop-smoke@example.test");
@@ -106,14 +112,39 @@ export async function signIntoSmokePlatform(page, url, output) {
     .getByLabel("密码（至少 12 位）", { exact: true })
     .fill("desktop-test-password-1234");
   await page
+    .getByRole("checkbox", { name: "记住账号和密码", exact: true })
+    .check();
+  await page
     .getByRole("button", { name: "登录并进入工作台", exact: true })
     .click();
   await expect(
     page.getByRole("button", { name: "打开导航", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "我的余额", exact: true }).click();
+  // Reload the real WebView to verify DPAPI-backed autofill survives app state loss.
+  await page.reload();
   await expect(
-    page.getByRole("heading", { name: "我的余额", exact: true }),
+    page.getByRole("heading", { name: "欢迎回来", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("邮箱", { exact: true })).toHaveValue(
+    "desktop-smoke@example.test",
+  );
+  await expect(
+    page.getByLabel("密码（至少 12 位）", { exact: true }),
+  ).toHaveValue("desktop-test-password-1234");
+  await page
+    .getByRole("button", { name: "登录并进入工作台", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "打开导航", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "\u6211\u7684\u94b1\u5305", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", {
+      name: "\u6211\u7684\u94b1\u5305",
+      exact: true,
+    }),
   ).toBeVisible();
   await page.screenshot({ path: join(output, "wallet.png"), fullPage: true });
   await page.getByRole("button", { name: "← 返回唱片台", exact: true }).click();

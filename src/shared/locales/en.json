@@ -778,5 +778,16 @@
   "新建套餐": "New plan",
   "选择已有套餐可修改价格和权益，保存并发布新版本后生效，历史订单保持原价。": "Select a plan to adjust its price and entitlements. Publish the new version to apply changes; historical orders keep their original prices.",
   "正在加载订阅信息…": "Loading subscription…",
-  "订阅信息暂未加载，请重试。": "Subscription information has not loaded. Please retry."
+  "订阅信息暂未加载，请重试。": "Subscription information has not loaded. Please retry.",
+  "千里之行，始于足下。": "A journey of a thousand miles begins with a single step.",
+  "管理后台": "Admin console",
+  "创建账号，开始你的 AI 工作空间。": "Create an account to start your AI workspace.",
+  "登录你的工作空间。": "Sign in to your workspace.",
+  "记住账号和密码": "Remember account and password",
+  "密码由 Windows 加密保存": "Password encrypted by Windows",
+  "密码由浏览器密码管理器保存": "Password saved by your browser password manager",
+  "还没有账号？": "Don't have an account?",
+  "已有账号？": "Already have an account?",
+  "注册创建普通账号，管理员权限需由平台管理员分配。": "Registration creates a regular account. Administrator access must be granted by the platform administrator.",
+  "登录信息未能保存，请检查密码管理器设置。": "Sign-in details could not be saved. Check your password manager settings."
 }

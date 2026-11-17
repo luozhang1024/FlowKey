@@ -127,6 +127,7 @@ describe("平台订阅", () => {
       </PlatformGate>,
     );
     expect(screen.queryByRole("heading", { name: "我的订阅" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "注册账号" }));
     fireEvent.change(screen.getByLabelText("邮箱"), {
       target: { value: "user@example.test" },
     });
