@@ -91,6 +91,19 @@ async fn execute(
     }
     let cwd = fs::canonicalize(cwd).map_err(err)?;
     let db = database(state)?;
+    let previous: Value = run
+        .thread_id
+        .as_ref()
+        .and_then(|id| {
+            db.query_row(
+                "SELECT value FROM documents WHERE kind='usage_cursor' AND id=?",
+                [id],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+        })
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
     db.execute("INSERT INTO usage(id,model,input,output,cached,complete,created) VALUES (?1,?2,0,0,0,0,?3)", params![run.id,run.model,chrono::Utc::now().timestamp()]).map_err(err)?;
     drop(db);
     let mut command = runtime::command(state);
@@ -183,7 +196,7 @@ async fn execute(
                         }
                     },
                     "turn/diff/updated" => { let _ = channel.send(json!({"kind":"diff","text":scrub(p["diff"].as_str().unwrap_or(""),secret)})); },
-                    "thread/tokenUsage/updated" => { usage=Some(p["tokenUsage"]["last"].clone()); },
+                    "thread/tokenUsage/updated" => { usage=Some(p["tokenUsage"]["total"].clone()); },
                     "error" => { let _ = channel.send(json!({"kind":"status","text":scrub(p["error"]["message"].as_str().unwrap_or("模型暂未返回有效结果"),secret)})); },
                     "turn/completed" => {
                         if p["turn"]["status"] != "completed" { break Err(scrub(p["turn"]["error"]["message"].as_str().unwrap_or("任务未完成，请检查模型权限、额度或稍后重试"),secret)); }
@@ -199,9 +212,13 @@ async fn execute(
     let _ = child.wait().await;
     drain.abort();
     let usage_value = usage.unwrap_or(Value::Null);
-    let count = |name: &str| usage_value[name].as_i64().unwrap_or(0).max(0);
+    let count = |name: &str| {
+        (usage_value[name].as_i64().unwrap_or(0) - previous[name].as_i64().unwrap_or(0)).max(0)
+    };
     let has_usage = usage_value.is_object();
-    database(state)?
+    let mut db = database(state)?;
+    let transaction = db.transaction().map_err(err)?;
+    transaction
         .execute(
             "UPDATE usage SET input=?1,output=?2,cached=?3,complete=?4 WHERE id=?5",
             params![
@@ -213,6 +230,10 @@ async fn execute(
             ],
         )
         .map_err(err)?;
+    if has_usage && !thread.is_empty() {
+        transaction.execute("INSERT INTO documents(kind,id,value) VALUES ('usage_cursor',?1,?2) ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value",params![thread,usage_value.to_string()]).map_err(err)?;
+    }
+    transaction.commit().map_err(err)?;
     result
 }
 
@@ -287,6 +308,14 @@ mod tests {
         )
         .await;
         let result = result.unwrap();
+        assert_eq!(
+            database(&state)
+                .unwrap()
+                .query_row("SELECT input FROM usage WHERE id=?", [&run.id], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            200
+        );
         assert!(!result["threadId"].as_str().unwrap().is_empty());
         assert!(state.root.join("workspace/flowkey-proof.txt").exists());
         assert!(events
@@ -322,6 +351,16 @@ mod tests {
         .unwrap();
         assert_eq!(continuation["threadId"], result["threadId"]);
         assert!(!continuation["text"].as_str().unwrap().is_empty());
+        assert_eq!(
+            database(&state)
+                .unwrap()
+                .query_row("SELECT input FROM usage WHERE id=?", [&resumed.id], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            100
+        );
         sender.send(json!({"type":"cancel"})).unwrap();
         let cancelled = Run {
             id: uuid::Uuid::new_v4().to_string(),

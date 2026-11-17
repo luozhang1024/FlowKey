@@ -23,7 +23,7 @@ const child = spawn(exe, [], {
   },
   stdio: "ignore",
 });
-let browser;
+let browser, fixture;
 try {
   let endpoint;
   await expect
@@ -93,6 +93,51 @@ try {
     }).includes("0.152.1")
   )
     throw new Error("Native runtime unavailable");
+  fixture = spawn("python", ["scripts/verify_chat_fixture.py"], {
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  const fixturePort = await new Promise((resolve, reject) => {
+    fixture.stdout.once("data", (data) =>
+      resolve(Number(data.toString().trim())),
+    );
+    fixture.once("error", reject);
+  });
+  execFileSync(
+    "python",
+    [
+      "-c",
+      `import json,sys
+from pathlib import Path
+from workbench.core import protect
+path=Path(sys.stdin.read())/'FlowKey'/'credential.json'
+path.write_text(json.dumps({'sealed':protect('loopback-fixture-token'),'models':['fixture-model']}),encoding='utf-8')`,
+    ],
+    { input: output, windowsHide: true },
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
+  ).toBeVisible({ timeout: 90000 });
+  const configPath = join(output, "FlowKey/codex/config.toml");
+  await writeFile(
+    configPath,
+    (await readFile(configPath, "utf8")).replace(
+      "https://aicodelink.top/v1",
+      `http://127.0.0.1:${fixturePort}/v1`,
+    ),
+  );
+  await page
+    .getByLabel("输入消息")
+    .fill("Say hello from FlowKey native smoke test.");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(
+    page.getByText("Loopback CLI reply.", { exact: true }),
+  ).toBeVisible({ timeout: 60000 });
+  await page.screenshot({ path: join(output, "native-conversation.png") });
+  await page.getByRole("button", { name: "FlowKey 设置" }).click();
+  await expect(page.getByText("10", { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(output, "native-statistics.png") });
   await writeFile(
     join(output, "report.json"),
     JSON.stringify(
@@ -103,6 +148,8 @@ try {
         private_configuration: true,
         invalid_card: true,
         node_required: false,
+        native_chat: true,
+        native_usage: true,
       },
       null,
       2,
@@ -110,6 +157,10 @@ try {
   );
   console.log(JSON.stringify({ result: "passed", output }));
 } finally {
+  if (fixture) {
+    fixture.stdin.end();
+    fixture.kill();
+  }
   if (browser) await browser.close().catch(() => {});
   try {
     execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
