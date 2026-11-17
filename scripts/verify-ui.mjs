@@ -697,7 +697,12 @@ try {
     .click();
   await expect(page.locator(".sc-outline button").nth(1)).toHaveClass(/active/);
   await page.screenshot({ path: resolve(output, "sessions-reader-dark.png") });
-  await page.getByRole("button", { name: "提示词组", exact: true }).click();
+  await page
+    .getByRole("button", {
+      name: "\u63d0\u793a\u8bcd\u7ba1\u7406",
+      exact: true,
+    })
+    .click();
   await expect(page.locator(".pg-row")).toContainText("团队编码规范");
   await page.screenshot({ path: resolve(output, "prompts-list-dark.png") });
   await page

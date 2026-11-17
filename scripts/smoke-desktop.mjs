@@ -511,7 +511,7 @@ try {
     action: "list",
   });
   expect(skillList.candidates.some((s) => s.id === "smoke-skill")).toBe(true);
-  await navigate("Skills 技能");
+  await navigate("Skill \u5e02\u573a");
   await expect(
     page.getByRole("heading", { name: "还没有 Skill" }),
   ).toBeVisible();
@@ -769,7 +769,7 @@ try {
   await expect(page.locator(".sc-session-meta")).toContainText("120 Tokens");
   await checkVisuals("sessions-native");
   await page.keyboard.press("Escape");
-  await navigate("提示词组");
+  await navigate("\u63d0\u793a\u8bcd\u7ba1\u7406");
   await expect(page.locator(".pg-row")).toHaveCount(1);
   await expect(page.locator(".pg-row")).toContainText("已启用");
   await expect(page.locator(".pg-target")).toContainText("AGENTS.md");
