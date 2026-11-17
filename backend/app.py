@@ -644,6 +644,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_overview(user=Depends(admin_reader)):
         with database.connect() as db:
             return {
+                'billing_mode': settings.billing_mode,
+                'models': db.execute('SELECT COUNT(*) FROM model_routes WHERE enabled=1').fetchone()[0],
+                'workspaces': db.execute('SELECT COUNT(*) FROM workspaces').fetchone()[0],
+                'model_requests': db.execute('SELECT COUNT(*) FROM model_requests').fetchone()[0],
                 'wallet_spent': db.execute('SELECT COALESCE(SUM(cost),0) FROM model_requests').fetchone()[0],
                 'total_tokens': db.execute('SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM model_requests').fetchone()[0],
                 'users': db.execute('SELECT COUNT(*) FROM users').fetchone()[0],

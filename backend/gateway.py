@@ -84,6 +84,7 @@ class Route(Strict):
     model: str = Field(min_length=1, max_length=200, pattern=r'^[a-zA-Z0-9._:/-]+$')
     api_key: str = Field(default='', max_length=4096)
     proxy_url: str | None = Field(default=None, max_length=2048)
+    use_platform_proxy: bool = False
     # All rates are micro-CNY per ONE MILLION tokens, not per token.
     input_rate: int = Field(ge=1, le=1000000000000)
     output_rate: int = Field(ge=1, le=1000000000000)
@@ -97,6 +98,19 @@ class GatewaySession(Strict):
     route_id: str = Field(min_length=1, max_length=64)
 
 
+class EgressSettings(Strict):
+    proxy_url: str | None = Field(default=None, max_length=2048)
+
+
+def validate_proxy(value):
+    try:
+        proxy = urlsplit(value)
+        if proxy.scheme not in ('http', 'https', 'socks5') or not proxy.hostname or not proxy.port or proxy.query or proxy.fragment:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(400, '代理须为包含端口的 HTTP(S) 或 SOCKS5 地址') from None
+
+
 class Reconcile(Strict):
     cost_micros: int = Field(ge=0, le=10000000000000)
     reason: str = Field(min_length=5, max_length=200)
@@ -107,6 +121,7 @@ def public_route(row, admin=False):
     value = {key: row[key] for key in keys}
     if admin:
         value.update(base_url=row['base_url'], enabled=bool(row['enabled']), has_key=bool(row['secret']), has_proxy=bool(row['proxy_secret']))
+        value['use_platform_proxy'] = bool(row['use_platform_proxy'])
     return value
 
 
@@ -199,6 +214,24 @@ def install_gateway(app, database, settings, current_user, admin_reader, admin, 
         with database.connect() as db:
             return [public_route(r, True) for r in db.execute('SELECT * FROM model_routes ORDER BY tool,name')]
 
+    @app.get('/admin/settings/egress')
+    def egress_settings(user=Depends(admin_reader)):
+        with database.connect() as db:
+            row = db.execute("SELECT value FROM platform_settings WHERE key='egress_proxy'").fetchone()
+            return {'configured': bool(row and row['value'])}
+
+    @app.post('/admin/settings/egress')
+    def save_egress(body: EgressSettings, user=Depends(admin)):
+        if body.proxy_url:
+            validate_proxy(body.proxy_url)
+        with database.connect() as db:
+            if body.proxy_url is not None:
+                db.execute("INSERT INTO platform_settings(key,value) VALUES ('egress_proxy',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                           (encrypt(body.proxy_url),))
+                audit(db, user, 'egress.update', 'platform')
+            row = db.execute("SELECT value FROM platform_settings WHERE key='egress_proxy'").fetchone()
+            return {'configured': bool(row and row['value'])}
+
     @app.post('/admin/models')
     def save_route(body: Route, user=Depends(admin)):
         try:
@@ -223,11 +256,14 @@ def install_gateway(app, database, settings, current_user, admin_reader, admin, 
             values = (route_id, body.name, body.tool, body.base_url.rstrip('/'), body.model, secret, proxy,
                       body.input_rate, body.output_rate, body.cache_read_rate, body.cache_write_rate,
                       int(body.enabled), body.max_output, old['version']+1 if old else 1)
-            db.execute('''INSERT INTO model_routes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            db.execute('''INSERT INTO model_routes(id,name,tool,base_url,model,secret,proxy_secret,input_rate,output_rate,
+                cache_read_rate,cache_write_rate,enabled,max_output,version,use_platform_proxy)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name,tool=excluded.tool,base_url=excluded.base_url,model=excluded.model,secret=excluded.secret,
                 proxy_secret=excluded.proxy_secret,input_rate=excluded.input_rate,output_rate=excluded.output_rate,
                 cache_read_rate=excluded.cache_read_rate,cache_write_rate=excluded.cache_write_rate,enabled=excluded.enabled,
-                max_output=excluded.max_output,version=excluded.version''', values)
+                max_output=excluded.max_output,version=excluded.version,use_platform_proxy=excluded.use_platform_proxy''',
+                (*values, int(body.use_platform_proxy)))
             audit(db, user, 'model.save', route_id)
             return public_route(db.execute('SELECT * FROM model_routes WHERE id=?', (route_id,)).fetchone(), True)
 
@@ -313,6 +349,11 @@ def install_gateway(app, database, settings, current_user, admin_reader, admin, 
             if not route_row:
                 raise HTTPException(403, '模型已被管理员停用')
             route = dict(route_row)
+            if route['use_platform_proxy']:
+                node = db.execute("SELECT value FROM platform_settings WHERE key='egress_proxy'").fetchone()
+                if not node or not node['value']:
+                    raise HTTPException(503, '平台出口节点未配置，请联系管理员')
+                route['proxy_secret'] = node['value']
             expected = {'codex': 'responses', 'claude': 'anthropic', 'deepseek': 'chat'}[route['tool']]
             if protocol != expected or body.get('model') != route['model']:
                 raise HTTPException(403, '访问凭证仅允许调用所选工具和模型')

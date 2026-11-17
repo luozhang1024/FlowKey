@@ -110,7 +110,20 @@ try {
     admin.getByRole("heading", { name: "数据概览", exact: true }),
   ).toBeVisible();
   stage = "model configuration";
-  await admin.getByRole("button", { name: "模型 API", exact: true }).click();
+  await admin.getByRole("button", { name: "出口节点", exact: true }).click();
+  await admin
+    .getByLabel("HTTP(S) / SOCKS5 节点地址")
+    .fill("socks5://fixture-user:fixture-password@proxy.example.test:1080");
+  await admin.getByRole("button", { name: "保存节点", exact: true }).click();
+  await expect(
+    admin.getByText("状态：已配置。", { exact: false }),
+  ).toBeVisible();
+  await expect(admin.getByLabel("HTTP(S) / SOCKS5 节点地址")).toHaveValue("");
+  await admin.screenshot({
+    path: join(output, "admin-egress.png"),
+    fullPage: true,
+  });
+  await admin.getByRole("button", { name: "API 配置", exact: true }).click();
   await admin
     .getByRole("button", { name: "＋ 添加模型 API", exact: true })
     .click();
@@ -160,7 +173,7 @@ try {
     .getByRole("button", { name: "登录并进入工作台", exact: true })
     .click();
   await expect(
-    user.getByRole("heading", { name: "我的余额", exact: true }),
+    user.getByRole("heading", { name: "我的钱包", exact: true }),
   ).toBeVisible();
   await expect(
     user.getByRole("button", { name: "订阅 Plus", exact: true }),
@@ -192,7 +205,7 @@ try {
   await expect(user.getByText("¥12.3400", { exact: true })).toBeVisible();
   await user.screenshot({ path: join(output, "wallet.png"), fullPage: true });
   stage = "admin wallet";
-  await admin.getByRole("button", { name: "余额与用量", exact: true }).click();
+  await admin.getByRole("button", { name: "用量日志", exact: true }).click();
   await expect(
     admin.getByText("member@example.test", { exact: true }),
   ).toBeVisible();

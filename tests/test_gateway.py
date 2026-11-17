@@ -74,6 +74,28 @@ def completion(request):
         'usage':{'prompt_tokens':100,'completion_tokens':20,'prompt_tokens_details':{'cached_tokens':40}}})
 
 
+def test_platform_egress_is_private_required_and_used(env):
+    app, c, admin, member, _ = env
+    fund(env)
+    route, key = model(env, proxy_url='', use_platform_proxy=True)
+    assert c.get('/admin/settings/egress', headers=member).status_code == 403
+    assert c.post('/admin/settings/egress', headers=member, json={'proxy_url': 'http://node.test:80'}).status_code == 403
+    assert invoke(env, key).status_code == 503
+    assert c.get('/wallet', headers=member).json()['held_micros'] == 0
+    assert c.post('/admin/settings/egress', headers=admin, json={'proxy_url': 'ftp://node.test:21'}).status_code == 400
+    node = 'socks5://proxy-user:proxy-password@proxy.example.test:1080'
+    result = c.post('/admin/settings/egress', headers=admin, json={'proxy_url': node})
+    assert result.json() == {'configured': True}
+    assert c.post('/admin/settings/egress', headers=admin, json={}).json() == {'configured': True}
+    with app.state.database.connect() as db:
+        assert node not in db.execute("SELECT value FROM platform_settings WHERE key='egress_proxy'").fetchone()[0]
+    assert 'proxy' not in str(c.get('/models', headers=member).json())
+    with mock_upstream(completion):
+        assert invoke(env, key).status_code == 200
+    assert c.post('/admin/settings/egress', headers=admin, json={'proxy_url': ''}).json() == {'configured': False}
+    assert invoke(env, key).status_code == 503
+
+
 def test_recharge_once_no_subscription_and_immutable_money(env):
     app,c,admin,member,other=env
     order, confirmation=fund(env)

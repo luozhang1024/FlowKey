@@ -17,6 +17,9 @@ class Database:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN client_key TEXT NOT NULL DEFAULT ''")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS device_client ON devices(user_id,client_key) WHERE client_key!=''")
             db.execute('INSERT OR IGNORE INTO schema_versions VALUES (2)')
+            columns = {row[1] for row in db.execute('PRAGMA table_info(model_routes)')}
+            if 'use_platform_proxy' not in columns:
+                db.execute('ALTER TABLE model_routes ADD COLUMN use_platform_proxy INTEGER NOT NULL DEFAULT 0')
             db.commit()
         finally:
             db.close()
