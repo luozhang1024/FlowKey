@@ -17,6 +17,8 @@ if __name__=='__main__':
     if '--tool' in sys.argv:
         spec=importlib.util.spec_from_file_location('tool_fixture',Path(__file__).with_name('verify-flowkey-engine.py'))
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        if '--expect-high-effort' in sys.argv:
+            module.ToolFixture.expected_effort = 'high'
         server=ThreadingHTTPServer(('127.0.0.1',0),module.ToolFixture)
         threading.Thread(target=server.serve_forever,daemon=True).start()
     else:

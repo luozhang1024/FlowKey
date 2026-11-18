@@ -2,7 +2,7 @@
 import { chromium, expect } from "@playwright/test";
 import { createServer } from "vite";
 import { mkdir } from "node:fs/promises";
-const output = "build/flowkey-verification";
+const output = `build/flowkey-verification/${Date.now()}`;
 await mkdir(output, { recursive: true });
 const server = await createServer({
   server: { port: 1435, strictPort: true, host: "127.0.0.1" },
@@ -74,6 +74,7 @@ await context.addInitScript(() => {
         return;
       }
       if (command === "flow_run") {
+        window.__flowkeyLastRun = structuredClone(args.run);
         channel(args.onEvent, { kind: "thread", id: "fixture-thread" });
         channel(args.onEvent, { kind: "status", text: "正在读取项目…" });
         channel(args.onEvent, {
@@ -142,10 +143,41 @@ try {
   await expect(page.locator(".fk-welcome-copy")).toHaveCSS("opacity", "1");
   await expect(page.locator(".fk-suggestions")).toHaveCSS("opacity", "1");
   await page.screenshot({ path: `${output}/home.png` });
+  await page.getByRole("button", { name: "添加内容", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: /添加文本文件/ }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+Shift+M");
+  await page.getByLabel("选择模型", { exact: true }).selectOption("gpt-5.4");
+  await page.getByLabel("推理强度", { exact: true }).selectOption("high");
+  await page.getByRole("button", { name: "完成", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "模型与推理强度" }),
+  ).toContainText("gpt-5.4");
+  await page.getByRole("button", { name: "逐次确认", exact: true }).click();
+  await expect(page.getByText("操作前由你确认", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const initialHeight = await page
+    .getByLabel("输入消息")
+    .evaluate((el) => el.clientHeight);
+  await page.getByLabel("输入消息").fill("第一行");
+  await page.getByLabel("输入消息").press("Shift+Enter");
+  await expect(page.getByLabel("输入消息")).toHaveValue("第一行\n");
+  await page.getByLabel("输入消息").fill("多行内容\n".repeat(7));
+  expect(
+    await page.getByLabel("输入消息").evaluate((el) => el.clientHeight),
+  ).toBeGreaterThan(initialHeight);
   await page.getByLabel("输入消息").fill("帮我梳理项目结构");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
   await expect(page.locator(".fk-robot-scene")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => window.__flowkeyLastRun.reasoningEffort),
+  ).toBe("high");
+  expect(await page.evaluate(() => window.__flowkeyLastRun.model)).toBe(
+    "gpt-5.4",
+  );
   await page.screenshot({ path: `${output}/conversation.png` });
   await page.reload();
   await page

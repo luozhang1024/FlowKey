@@ -1,3 +1,4 @@
+export type ReasoningEffort = "low" | "medium" | "high";
 export interface Message {
   role: "user" | "assistant";
   content: string;
@@ -14,6 +15,7 @@ export interface Conversation {
   updated: number;
   messages: Message[];
   instructions?: string;
+  reasoningEffort?: ReasoningEffort;
 }
 export interface Prompt {
   id: string;

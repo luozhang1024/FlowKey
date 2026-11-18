@@ -136,10 +136,10 @@ pub fn autostart_status() -> Result<bool, String> {
             .success(),
     )
 }
-const RELEASES_URL: &str = "https://github.com/luozhang1024/Edge-Switch-Enterprise/releases";
+const RELEASES_URL: &str = "https://github.com/luozhang1024/FlowKey/releases";
 #[tauri::command]
 pub fn open_project_page() -> Result<(), String> {
-    crate::browser::open("https://github.com/luozhang1024/Edge-Switch-Enterprise")
+    crate::browser::open("https://github.com/luozhang1024/FlowKey")
 }
 #[tauri::command]
 pub async fn check_update() -> Result<Value, String> {
@@ -205,6 +205,6 @@ mod tests {
         assert!(result["url"]
             .as_str()
             .unwrap()
-            .contains("Edge-Switch-Enterprise"));
+            .contains("luozhang1024/FlowKey"));
     }
 }

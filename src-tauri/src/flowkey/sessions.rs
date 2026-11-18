@@ -12,6 +12,15 @@ pub struct Run {
     cwd: Option<String>,
     text: String,
     instructions: Option<String>,
+    reasoning_effort: Option<ReasoningEffort>,
+}
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ReasoningEffort {
+    Low,
+    Medium,
+    High,
 }
 
 #[tauri::command]
@@ -163,7 +172,9 @@ async fn execute(
                     thread = event["result"]["thread"]["id"].as_str().unwrap_or("").into();
                     if thread.is_empty() { break Err("任务引擎未返回会话标识".into()); }
                     let _ = channel.send(json!({"kind":"thread","id":thread}));
-                    if let Err(e) = write(&mut stdin,json!({"id":3,"method":"turn/start","params":{"threadId":thread,"input":[{"type":"text","text":run.text,"text_elements":[]}]}})).await {break Err(e);}
+                    let mut params = json!({"threadId":thread,"input":[{"type":"text","text":run.text,"text_elements":[]}]});
+                    if let Some(effort) = run.reasoning_effort { params["effort"] = json!(effort); }
+                    if let Err(e) = write(&mut stdin,json!({"id":3,"method":"turn/start","params":params})).await {break Err(e);}
                 }
                 let method = event["method"].as_str().unwrap_or("");
                 let p = &event["params"];
@@ -260,6 +271,7 @@ mod tests {
         let mut server = std::process::Command::new("python")
             .arg("scripts/verify_chat_fixture.py")
             .arg("--tool")
+            .arg("--expect-high-effort")
             .current_dir(&repo)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -298,6 +310,7 @@ mod tests {
             cwd: Some(state.root.join("workspace").to_string_lossy().into()),
             text: "Write the test file using exec_command".into(),
             instructions: None,
+            reasoning_effort: Some(ReasoningEffort::High),
         };
         let result = execute(
             &state,
@@ -339,6 +352,7 @@ mod tests {
             cwd: run.cwd.clone(),
             text: "Continue the previous task".into(),
             instructions: None,
+            reasoning_effort: Some(ReasoningEffort::High),
         };
         let continuation = execute(
             &state,
@@ -369,6 +383,7 @@ mod tests {
             cwd: run.cwd.clone(),
             text: "Cancel before generation".into(),
             instructions: None,
+            reasoning_effort: Some(ReasoningEffort::High),
         };
         assert!(execute(
             &state,

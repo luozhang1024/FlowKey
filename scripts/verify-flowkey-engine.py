@@ -12,9 +12,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class ToolFixture(BaseHTTPRequestHandler):
     turn = 0
+    expected_effort = None
     def log_message(self,*args):pass
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.expected_effort is not None:
+            assert body.get('reasoning', {}).get('effort') == self.expected_effort
         assert self.headers['Authorization']=='Bearer loopback-fixture-token'
         first=ToolFixture.turn==0
         ToolFixture.turn+=1

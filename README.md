@@ -1,5 +1,7 @@
 # FlowKey
 
+私有项目仓库：https://github.com/luozhang1024/FlowKey 。本机开发目录统一为 `D:\Tools\FlowKey`；旧仓库名称及历史产品说明仅用于来源追溯。
+
 FlowKey 是 Windows 本机 AI 工作助手：ChatGPT 风格聊天界面，使用卡密配置服务，由内置 Codex 读取文件、修改文件和执行经用户确认的命令。运行组件随安装包离线提供，客户无需安装 Node.js 或配置 API。
 
 当前开发版 `3.0.0-alpha.1` 支持历史会话、多模型选择、本机文件夹、使用统计（无金额）、提示词管理、Skill 市场及浅色/深色主题。主程序不再依赖旧平台账号、钱包、SSH 或板卡后台。卡密和 Codex 配置位于独立的 `%LOCALAPPDATA%/FlowKey` 数据目录，凭据由 Windows DPAPI 保护。

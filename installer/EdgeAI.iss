@@ -23,9 +23,9 @@ CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#AppVersion}
 AppCopyright=Copyright (C) 2026 luozhang
-AppPublisherURL=https://github.com/luozhang1024/Edge-Switch-Enterprise
-AppSupportURL=https://github.com/luozhang1024/Edge-Switch-Enterprise/issues
-AppUpdatesURL=https://github.com/luozhang1024/Edge-Switch-Enterprise/releases
+AppPublisherURL=https://github.com/luozhang1024/FlowKey
+AppSupportURL=https://github.com/luozhang1024/FlowKey/issues
+AppUpdatesURL=https://github.com/luozhang1024/FlowKey/releases
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

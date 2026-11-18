@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ChatComposer } from "./ChatComposer";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirm, open, save as saveFile } from "@tauri-apps/plugin-dialog";
@@ -7,6 +8,7 @@ import type {
   FlowEvent,
   Message,
   Prompt,
+  ReasoningEffort,
   Skill,
   Snapshot,
   Usage,
@@ -221,6 +223,13 @@ export function FlowKey() {
     [cwd, setCwd] = useState(""),
     [draft, setDraft] = useState(""),
     [query, setQuery] = useState("");
+  const [effort, setEffort] = useState<ReasoningEffort>(() => {
+    const saved = localStorage.getItem("flowkey-reasoning-effort");
+    return saved === "low" || saved === "high" ? saved : "medium";
+  });
+  useEffect(() => {
+    localStorage.setItem("flowkey-reasoning-effort", effort);
+  }, [effort]);
   const [busy, setBusy] = useState(false),
     [status, setStatus] = useState(""),
     [error, setError] = useState(""),
@@ -408,6 +417,7 @@ export function FlowKey() {
     c = {
       ...c,
       model,
+      reasoningEffort: effort,
       updated: Date.now(),
       messages: [
         ...c.messages,
@@ -464,6 +474,7 @@ export function FlowKey() {
             cwd: c.cwd || null,
             text,
             instructions: c.instructions || null,
+            reasoningEffort: effort,
           },
           onEvent,
         },
@@ -737,6 +748,7 @@ export function FlowKey() {
                           setSelected(c.id);
                           setModel(c.model);
                           setCwd(c.cwd);
+                          if (c.reasoningEffort) setEffort(c.reasoningEffort);
                           setError("");
                         }}
                         title={c.title}
@@ -795,19 +807,9 @@ export function FlowKey() {
                     <Icon name="panel" />
                   </button>
                 )}
-                <label className="fk-model">
-                  <select
-                    aria-label="选择模型"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    disabled={busy}
-                  >
-                    {(snapshot?.models || []).map((id) => (
-                      <option key={id}>{id}</option>
-                    ))}
-                  </select>
-                  <Icon name="chevron" />
-                </label>
+                <span className="fk-chat-title">
+                  {current?.title || "新对话"}
+                </span>
               </div>
               <button
                 className="fk-folder"
@@ -982,76 +984,27 @@ export function FlowKey() {
                   {status}
                 </div>
               )}
-              <div className="fk-composer">
-                <textarea
-                  aria-label="输入消息"
-                  placeholder="给 FlowKey 发消息，或描述你想完成的工作…"
-                  rows={3}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (
-                      e.key === "Enter" &&
-                      !e.shiftKey &&
-                      !e.nativeEvent.isComposing
-                    ) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                  disabled={busy}
-                />
-                <div className="fk-composer-tools">
-                  <div>
-                    <button
-                      className="fk-icon"
-                      title="添加文本文件"
-                      aria-label="添加文本文件"
-                      disabled={busy}
-                      onClick={() => void action(attach)}
-                    >
-                      <Icon name="attach" />
-                    </button>
-                    <button
-                      className="fk-pill"
-                      onClick={() => setPromptMenu((v) => !v)}
-                      disabled={busy}
-                    >
-                      提示词
-                    </button>
-                    <button
-                      className="fk-pill"
-                      onClick={() => setSettings("Skill 市场")}
-                    >
-                      Skills
-                    </button>
-                    {instruction && (
-                      <span className="fk-instruction">
-                        已应用提示词
-                        <button
-                          aria-label="移除提示词"
-                          onClick={() => setInstruction("")}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    className="fk-send"
-                    aria-label={busy ? "停止任务" : "发送消息"}
-                    disabled={!busy && (!draft.trim() || !model)}
-                    onClick={() => {
-                      if (busy)
-                        void invoke("flow_control", {
-                          message: { type: "cancel" },
-                        }).catch((e) => setError(String(e)));
-                      else void send();
-                    }}
-                  >
-                    <Icon name={busy ? "stop" : "send"} />
-                  </button>
-                </div>
+              <ChatComposer
+                draft={draft}
+                busy={busy}
+                model={model}
+                models={snapshot?.models || []}
+                effort={effort}
+                instruction={!!instruction}
+                onDraft={setDraft}
+                onModel={setModel}
+                onEffort={setEffort}
+                onSend={() => void send()}
+                onStop={() =>
+                  void invoke("flow_control", {
+                    message: { type: "cancel" },
+                  }).catch((e) => setError(String(e)))
+                }
+                onAttach={() => void action(attach)}
+                onPrompts={() => setPromptMenu((v) => !v)}
+                onSkills={() => setSettings("Skill 市场")}
+                onRemoveInstruction={() => setInstruction("")}
+              >
                 {promptMenu && (
                   <div className="fk-prompt-popover">
                     <strong>选择提示词</strong>
@@ -1077,9 +1030,10 @@ export function FlowKey() {
                     </button>
                   </div>
                 )}
-              </div>
+              </ChatComposer>
               <p className="fk-composer-note">
-                FlowKey 可以操作所选工作文件夹。请核对执行请求和重要结果。
+                Enter 发送 · Shift + Enter 换行 · Ctrl + Shift + M
+                选择模型与推理强度
               </p>
             </div>
           </main>
