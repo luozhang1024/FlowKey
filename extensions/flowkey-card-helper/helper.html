@@ -95,12 +95,12 @@
         <button id="start" type="submit">创建密钥并生成卡密</button>
       </form>
       <p id="status" role="status">
-        请保持 API 站点登录，操作时不要手动切换或修改该站点表单。
+        请保持 API 站点登录；扩展会自动进入 API 密钥页并读取完整密钥，操作时不要手动切换或修改该站点表单。
       </p>
       <ol id="steps">
         <li>打开 API 密钥页</li>
         <li>填写名称、Codex 分组与限额</li>
-        <li>保存并复制新密钥</li>
+        <li>保存并读取完整密钥</li>
         <li>生成卡密、复制并打开 QQ 邮箱</li>
       </ol>
       <section id="result" hidden>
@@ -121,7 +121,7 @@
       <details>
         <summary>中断后的恢复与手动转换</summary>
         <p>
-          若站点已经保存密钥，请勿再次创建。请先核对站点列表；可在站点手动复制对应的完整
+          若站点已经保存密钥，请勿再次创建。请先核对站点列表；可在站点点击该密钥的掩码显示完整值，或手动复制完整
           API 密钥，再点击下方按钮转换。
         </p>
         <button id="recover" class="secondary">

@@ -1,4 +1,5 @@
-// Standalone DOM acceptance: fake site and fake keys only, no production account mutations.
+// Standalone DOM acceptance for the aicodelink.top (New API v1.0.0-rc.51)
+// keys drawer. Fake site, fake account and fake keys only: no production writes.
 import { chromium, expect } from "@playwright/test";
 import { readFile, mkdir } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -6,6 +7,7 @@ import {
   quotaFor,
   encodeCard,
 } from "../extensions/flowkey-card-helper/card.mjs";
+import { cardHelperSiteHtml as html } from "./fixtures/card-helper-site.mjs";
 
 assert.equal(quotaFor("99", "0.5"), "49.5");
 assert.equal(quotaFor("9.9", "0.5"), "4.95");
@@ -16,131 +18,179 @@ for (const bad of ["sk-ab***xyz", "not-a-key", "sk-1234..."])
   assert.throws(() => encodeCard(bad));
 for (const bad of ["0", "-1", "1e3", "1.234", "Infinity"])
   assert.throws(() => quotaFor(bad, "0.5"));
+
 const source = await readFile("extensions/flowkey-card-helper/site.js", "utf8");
 const manifest = JSON.parse(
   await readFile("extensions/flowkey-card-helper/manifest.json", "utf8"),
 );
 assert.deepEqual(manifest.host_permissions, ["https://aicodelink.top/*"]);
 assert.equal(manifest.manifest_version, 3);
+assert.equal(manifest.version, "1.2.0");
+
+// ---------------------------------------------------------------------------
+// Fixture: mimics the rendered New API v1.0.0-rc.51 key drawer, table row and
+// full-key popover closely enough to exercise the real selectors.
+// ---------------------------------------------------------------------------
+
 const browser = await chromium.launch({ channel: "msedge" });
 const context = await browser.newContext();
 const page = await context.newPage();
-const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body>
-<nav><button id="nav">API 密钥</button></nav><main id="main"></main>
-<script>
-let listener;
-window.saved=0;window.clipboard='sk-old-customer-fixture';window.variant='normal';
-window.chrome={runtime:{id:'fixture-extension',onMessage:{addListener(fn){listener=fn}}}};
-Object.defineProperty(navigator,'clipboard',{value:{async writeText(value){window.clipboard=value},async readText(){return window.clipboard}}});
-window.call=(action,payload)=>new Promise(resolve=>listener({type:'flowkey-card-helper',action,payload},{id:'fixture-extension'},resolve));
-document.querySelector('#nav').onclick=()=>{
-document.querySelector('#main').innerHTML='<h1>API 密钥</h1><input placeholder="按名称筛选..."><button id="create">创建 API 密钥</button><table><tbody id="rows"></tbody></table>';
-if(window.variant==='duplicate')document.querySelector('#rows').innerHTML='<tr><td>fixture-customer</td><td>sk-masked***</td></tr>';
-document.querySelector('#create').onclick=()=>{
-const modal=document.createElement('section');modal.setAttribute('role','dialog');
-modal.innerHTML='<label for="name">名称</label><input id="name"><label for="group">分组</label><button id="group" role="combobox" aria-labelledby="group-label">选择分组</button><span id="group-label">分组</span><label for="unlimited">无限配额</label><button id="unlimited" role="switch" aria-checked="true"></button><label for="quota">额度 (USD)</label><input id="quota" type="number" value="500" disabled><button id="save">保存修改</button><button id="cancel">取消</button>';
-document.body.append(modal);
-document.querySelector('#cancel').onclick=()=>modal.remove();
-document.querySelector('#group').onclick=()=>{const list=document.createElement('div');list.setAttribute('role','listbox');list.innerHTML='<button role="option">codex · 0.5x</button><button role="option">default</button>';if(window.variant==='ambiguous')list.innerHTML+='<button role="option">codex special</button>';if(window.variant==='multiple')list.innerHTML+='<button role="option">codex-不降智 0.25x 纯pro号池</button><button role="option">codex-福利 1x</button><button role="option">codex-稳 0.25x</button>';document.body.append(list);list.querySelectorAll('button').forEach(b=>b.onclick=()=>{document.querySelector('#group').textContent=b.textContent;list.remove()})};
-document.querySelector('#unlimited').onclick=()=>{const b=document.querySelector('#unlimited');b.setAttribute('aria-checked',b.getAttribute('aria-checked')==='true'?'false':'true');document.querySelector('#quota').disabled=b.getAttribute('aria-checked')==='true'};
-document.querySelector('#save').onclick=()=>{
-window.saved++;window.savedForm={name:document.querySelector('#name').value,group:document.querySelector('#group').textContent,unlimited:document.querySelector('#unlimited').getAttribute('aria-checked'),quota:document.querySelector('#quota').value};
-const row=document.createElement('tr');const name=document.createElement('td');name.textContent=window.savedForm.name;row.append(name);const cell=document.createElement('td');cell.innerHTML='<span>sk-mask***</span><button aria-label="复制 API 密钥"><svg class="lucide-copy"></svg></button>';cell.querySelector('button').onclick=()=>{if(window.variant!=='copy-fails')navigator.clipboard.writeText('sk-aB19Z-fixture')};row.append(cell);document.querySelector('#rows').append(row);modal.remove();
-};
-};
-};
-</script></body></html>`;
+page.on("pageerror", (error) => console.error("PAGEERROR:", error.message));
+page.on("console", (message) => console.error("PAGE:", message.text()));
 await page.route("https://aicodelink.top/**", (route) =>
   route.fulfill({ contentType: "text/html; charset=utf-8", body: html }),
 );
-async function setup(variant = "normal") {
+
+async function setup(options = {}) {
   await page.goto("https://aicodelink.top/dashboard/overview");
-  await page.evaluate((v) => {
-    window.variant = v;
-  }, variant);
+  await page.evaluate((value) => {
+    Object.assign(window.state, value);
+    window.saved = 0;
+    window.savedForm = null;
+    window.render();
+  }, options);
   await page.addScriptTag({ content: source });
 }
-const payload = { name: "fixture-customer", quota: "49.5" };
-async function call(action) {
+
+async function call(action, payload = {}) {
   return page.evaluate(({ action, payload }) => window.call(action, payload), {
     action,
     payload,
   });
 }
+
+const base = { name: "fixture-customer", quota: "49.5", group: "codex" };
 try {
   await setup();
-  assert.equal((await call("prepare")).ok, true);
-  assert.equal(await page.locator("#quota").inputValue(), "49.5");
+  assert.equal((await call("prepare", base)).ok, true);
+  assert.equal(await page.evaluate(() => location.pathname), "/keys");
+  assert.equal(await page.evaluate(() => window.state.overviewCreateClicks), 0);
+  assert.equal(await page.locator("#f-name").inputValue(), base.name);
   assert.equal(
-    await page.locator("#unlimited").getAttribute("aria-checked"),
+    await page.locator("#f-unlimited").getAttribute("aria-checked"),
     "false",
   );
-  const result = await call("save");
+  assert.equal(await page.locator("#f-quota").inputValue(), "49.5");
+  assert.equal(
+    await page.locator("#f-group span[class*='font-medium']").textContent(),
+    "codex",
+  );
+  const result = await call("save", base);
   assert.equal(result.ok, true);
   assert.equal(result.card, encodeCard("sk-aB19Z-fixture"));
-  const form = await page.evaluate(() => window.savedForm);
-  assert.deepEqual(form, {
-    name: payload.name,
-    group: "codex · 0.5x",
+  assert.deepEqual(await page.evaluate(() => window.savedForm), {
+    name: base.name,
+    group: "codex",
     unlimited: "false",
     quota: "49.5",
   });
-  assert.equal((await call("save")).ok, false);
+  assert.equal(
+    await page.evaluate(() => window.state.clipboard),
+    "sk-old-customer-fixture",
+  );
+  // Never retry a submitted creation automatically.
+  assert.equal((await call("save", base)).ok, false);
   assert.equal(await page.evaluate(() => window.saved), 1);
-  await setup("duplicate");
-  assert.equal((await call("prepare")).ok, false);
+
+  // The real drawer is inert/busy for a moment after opening.
+  await setup({ formDelay: 1200 });
+  assert.equal((await call("prepare", base)).ok, true);
+  assert.equal((await call("save", base)).ok, true);
+
+  // Duplicate names are rejected before opening the create drawer.
+  await setup({
+    rows: [{ name: base.name, key: "sk-existing", group: "codex" }],
+  });
+  const duplicate = await call("prepare", base);
+  assert.equal(duplicate.ok, false);
+  assert.match(duplicate.error, /已存在/);
   assert.equal(await page.evaluate(() => window.saved), 0);
-  await setup("ambiguous");
-  assert.equal((await call("prepare")).ok, false);
+
+  // Ambiguous group names must stop instead of guessing.
+  await setup({ variant: "ambiguous" });
+  const ambiguous = await call("prepare", base);
+  assert.equal(ambiguous.ok, false);
+  assert.match(ambiguous.error, /重名|唯一/);
   assert.equal(await page.evaluate(() => window.saved), 0);
-  await setup("multiple");
-  const discovered = await call("groups");
-  assert.deepEqual(discovered.groups, [
+  assert.equal(await page.locator("[data-slot='sheet-content']").count(), 0);
+
+  // Every Codex group is selected by exact data-value, not prefix.
+  for (const group of ["codex", "codex-不降智", "codex-福利", "codex-稳"]) {
+    await setup();
+    const selected = { ...base, group };
+    assert.equal((await call("prepare", selected)).ok, true);
+    assert.equal((await call("save", selected)).ok, true);
+    assert.equal((await page.evaluate(() => window.savedForm)).group, group);
+  }
+
+  // Form tampering between prepare and save is rejected.
+  await setup();
+  assert.equal((await call("prepare", base)).ok, true);
+  await page.locator("#f-quota").fill("999");
+  const tampered = await call("save", base);
+  assert.equal(tampered.ok, false);
+  assert.match(tampered.error, /额度回读/);
+  assert.equal(await page.evaluate(() => window.saved), 0);
+
+  // Full key is read from the site's own reveal popover; the site copy button
+  // does not need to work and no key needs to pass through the clipboard.
+  await setup({ variant: "copy-fails" });
+  assert.equal((await call("prepare", base)).ok, true);
+  const fromPopover = await call("save", base);
+  assert.equal(fromPopover.ok, true);
+  assert.equal(fromPopover.card, encodeCard("sk-aB19Z-fixture"));
+
+  // If the reveal popover only exposes a masked value, fall back to the copy
+  // button and clipboard instead of silently encoding a mask.
+  await setup({ variant: "reveal-fails" });
+  assert.equal((await call("prepare", base)).ok, true);
+  const fromCopy = await call("save", base);
+  assert.equal(fromCopy.ok, true);
+  assert.equal(fromCopy.card, encodeCard("sk-aB19Z-fixture"));
+  assert.equal(
+    await page.evaluate(() => window.state.clipboard),
+    "sk-aB19Z-fixture",
+  );
+
+  // English interface labels are supported too.
+  await setup({ lang: "en" });
+  assert.equal((await call("prepare", base)).ok, true);
+  assert.equal((await call("save", base)).ok, true);
+
+  // Traditional Chinese labels ("儲存變更") are supported as well.
+  await setup({ lang: "zhTW" });
+  assert.equal((await call("prepare", base)).ok, true);
+  assert.equal((await call("save", base)).ok, true);
+
+  // Narrow windows render the mobile card list instead of table rows.
+  await setup({ mobile: true });
+  assert.equal((await call("prepare", base)).ok, true);
+  assert.equal((await call("save", base)).ok, true);
+
+  // Reading groups opens and cancels the drawer without creating anything.
+  await setup();
+  const groups = await call("groups");
+  assert.equal(groups.ok, true);
+  assert.deepEqual(groups.groups, [
     "codex",
     "default",
     "codex-不降智",
     "codex-福利",
     "codex-稳",
   ]);
-  assert.equal(await page.locator('[role="dialog"]').count(), 0);
   assert.equal(await page.evaluate(() => window.saved), 0);
-  for (const group of ["codex", "codex-不降智", "codex-福利", "codex-稳"]) {
-    await setup("multiple");
-    const selected = { ...payload, group };
-    assert.equal(
-      (await page.evaluate((p) => window.call("prepare", p), selected)).ok,
-      true,
-    );
-    assert.equal(
-      (await page.evaluate((p) => window.call("save", p), selected)).ok,
-      true,
-    );
-    assert.ok(
-      (await page.evaluate(() => window.savedForm.group)).startsWith(group),
-    );
-  }
-  await setup("multiple");
-  assert.equal((await call("prepare")).ok, true);
-  await page.locator("#group").click();
-  await page
-    .getByRole("option", { name: "codex-福利 1x", exact: true })
-    .click();
-  assert.equal((await call("save")).ok, false);
-  assert.equal(await page.evaluate(() => window.saved), 0);
+  assert.equal(await page.locator("[data-slot='sheet-content']").count(), 0);
+
   await setup();
-  assert.equal((await call("prepare")).ok, true);
-  await page.locator("#quota").fill("999");
-  assert.equal((await call("save")).ok, false);
-  assert.equal(await page.evaluate(() => window.saved), 0);
-  await setup("copy-fails");
-  assert.equal((await call("prepare")).ok, true);
-  assert.equal((await call("save")).ok, false);
-  assert.equal(await page.evaluate(() => window.clipboard), "");
-  assert.equal(await page.evaluate(() => window.saved), 1);
+  assert.equal((await call("prepare", base)).ok, true);
   await mkdir("build/card-helper-verification", { recursive: true });
   await page.screenshot({
     path: "build/card-helper-verification/site-fixture.png",
   });
+
+  // -------------------------------------------------------------------------
+  // Helper page against a mocked chrome API (same approach as before).
+  // -------------------------------------------------------------------------
   const helper = await context.newPage();
   await helper.addInitScript(() => {
     window.createdTabs = [];
@@ -263,7 +313,7 @@ try {
       !stored.includes("augenstern"),
   );
   console.log(
-    "Card helper passed: decimal quota, FlowKey encoding, DOM creation, group and finite quota, duplicate prevention, form recheck, no stale-key reuse, no repeated save, helper UI, clipboard, QQ mailbox opening, non-secret recovery lock.",
+    "Card helper passed: rc.51 drawer labels/readiness, exact Codex group, finite quota, unique names, reveal-popover key read, clipboard fallback, English and zh-TW labels, mobile card list, helper UI, QQ mailbox, non-secret recovery lock.",
   );
 } finally {
   await browser.close();

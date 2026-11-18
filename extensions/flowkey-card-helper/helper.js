@@ -61,12 +61,40 @@ async function returnHere() {
   for (let i = 0; i < 10 && !document.hasFocus(); i++)
     await new Promise((r) => setTimeout(r, 100));
 }
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    return;
+  } catch {
+    /* extension pages can still fall back to a selected textarea */
+  }
+  const area = document.createElement("textarea");
+  area.value = value;
+  area.setAttribute(
+    "style",
+    "position:fixed;left:-9999px;top:-9999px;opacity:0",
+  );
+  document.body.append(area);
+  area.focus();
+  area.select();
+  const copied = document.execCommand("copy");
+  area.remove();
+  if (!copied) throw new Error("无法写入系统剪贴板，请手动复制卡密。");
+}
 async function deliver() {
   const card = $("#card").value;
   if (!card) throw new Error("暂无卡密。");
   await returnHere();
-  await navigator.clipboard.writeText(card);
-  await chrome.tabs.create({ url: "https://mail.qq.com/" });
+  await copyText(card);
+  try {
+    await chrome.tabs.create({ url: "https://mail.qq.com/" });
+  } catch {
+    status(
+      "卡密已复制，但打开 QQ 邮箱失败。请手动打开 mail.qq.com 并粘贴。",
+      true,
+    );
+    return;
+  }
   status("卡密已复制，QQ 邮箱已打开。请在邮件中粘贴并自行发送。");
 }
 function showCard(card) {
@@ -133,7 +161,7 @@ $("#form").addEventListener("submit", async (event) => {
     if (acquired && !saving) await chrome.storage.session.remove(lockKey);
     await returnHere().catch(() => {});
     status(
-      `${e.message} ${saving || unresolved ? "请核对站点；如果已经保存，使用手动复制恢复，不要重复创建。" : "尚未提交保存；请关闭站点未完成的创建弹窗后重试。"}`,
+      `${e.message} ${saving || unresolved ? "请核对站点；如果已经保存，使用手动复制恢复，不要重复创建。" : "未提交保存，站点弹窗已尝试关闭；请核对后重试。"}`,
       true,
     );
   } finally {
@@ -187,6 +215,7 @@ preferences()
     $("#auto-login").checked = autoLogin;
     if ([...$("#group").options].some((o) => o.value === group))
       $("#group").value = group;
+    $("#name").focus();
   })
   .catch((e) => status(e.message, true));
 $("#group").addEventListener("change", () =>

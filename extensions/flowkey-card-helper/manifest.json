@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FlowKey 卡密助手",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "在 aicodelink.top 创建限额 Codex 密钥，生成 FlowKey 卡密并复制到剪贴板。",
   "permissions": [
     "activeTab",
