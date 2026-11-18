@@ -170,7 +170,7 @@ async fn execute(
         .spawn()
         .map_err(|_| "无法启动运行组件，请在设置中修复")?;
     #[cfg(windows)]
-    let _job = crate::local::DeviceJob::attach(&child)?;
+    let _job = crate::platform::ProcessJob::attach(&child)?;
     let mut stdin = child.stdin.take().ok_or("无法连接任务引擎")?;
     let mut stdout = BufReader::new(child.stdout.take().ok_or("无法读取任务输出")?).lines();
     let stderr = child.stderr.take().ok_or("无法读取任务状态")?;

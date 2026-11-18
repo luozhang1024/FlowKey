@@ -103,18 +103,10 @@ try {
     );
     fixture.once("error", reject);
   });
-  execFileSync(
-    "python",
-    [
-      "-c",
-      `import json,sys
-from pathlib import Path
-from workbench.core import protect
-path=Path(sys.stdin.read())/'FlowKey'/'credential.json'
-path.write_text(json.dumps({'sealed':protect('loopback-fixture-token'),'models':['fixture-model']}),encoding='utf-8')`,
-    ],
-    { input: output, windowsHide: true },
-  );
+  execFileSync("python", ["scripts/seal-test-credential.py"], {
+    input: output,
+    windowsHide: true,
+  });
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "今天，我们一起完成什么？" }),

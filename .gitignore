@@ -2,7 +2,6 @@ __pycache__/
 *.pyc
 cache/
 logs/
-EdgeSSHAI/
 .venv/
 build/
 dist/
@@ -11,7 +10,6 @@ node_modules/
 src-tauri/target/
 .pytest_cache/
 *.tsbuildinfo
-backend/data/
 .env
 .env.*
 !.env.example

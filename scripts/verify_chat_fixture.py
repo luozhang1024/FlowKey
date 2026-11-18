@@ -1,15 +1,46 @@
-"""Shared, local-only model fixture. Never connects to a real upstream."""
+"""Local Responses fixture for FlowKey. Uses only the Python standard library."""
+import json
 import importlib.util
 from pathlib import Path
 import threading
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        assert self.headers.get('Authorization') == 'Bearer loopback-fixture-token'
+        model = body.get('model', 'fixture-model')
+        text = 'Loopback CLI reply.'
+        if self.path == '/v1/responses':
+            part = {'type': 'output_text', 'text': text, 'annotations': []}
+            item = {'id': 'msg_fixture', 'type': 'message', 'role': 'assistant', 'status': 'completed', 'content': [part]}
+            response = {'id': 'resp_fixture', 'object': 'response', 'created_at': 1700000000, 'status': 'completed', 'model': model,
+                        'output': [item], 'usage': {'input_tokens': 10, 'output_tokens': 5, 'total_tokens': 15, 'input_tokens_details': {'cached_tokens': 0}, 'output_tokens_details': {'reasoning_tokens': 0}}}
+            events = [
+                {'type': 'response.created', 'response': {**response, 'status': 'in_progress', 'output': []}},
+                {'type': 'response.output_item.added', 'output_index': 0, 'item': {**item, 'status': 'in_progress', 'content': []}},
+                {'type': 'response.content_part.added', 'output_index': 0, 'content_index': 0, 'item_id': item['id'], 'part': {**part, 'text': ''}},
+                {'type': 'response.output_text.delta', 'output_index': 0, 'content_index': 0, 'item_id': item['id'], 'delta': text},
+                {'type': 'response.output_text.done', 'output_index': 0, 'content_index': 0, 'item_id': item['id'], 'text': text},
+                {'type': 'response.content_part.done', 'output_index': 0, 'content_index': 0, 'item_id': item['id'], 'part': part},
+                {'type': 'response.output_item.done', 'output_index': 0, 'item': item},
+                {'type': 'response.completed', 'response': response}]
+        else:
+            self.send_response(404); self.end_headers(); return
+        data = ''.join('event: ' + event['type'] + '\ndata: ' + json.dumps({**event, 'sequence_number': i}) + '\n\n' for i, event in enumerate(events)).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
 
 def start_fixture():
-    spec=importlib.util.spec_from_file_location('cli_fixture',Path(__file__).with_name('verify-chat-cli.py'))
-    module=importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    server=ThreadingHTTPServer(('127.0.0.1',0),module.Handler)
-    threading.Thread(target=server.serve_forever,daemon=True).start()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
 if __name__=='__main__':

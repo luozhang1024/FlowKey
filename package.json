@@ -1,6 +1,6 @@
 {
   "name": "flowkey",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,10 +10,8 @@
     "tauri": "tauri",
     "test": "vitest run",
     "desktop:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-flowkey.ps1",
-    "test:desktop": "node scripts/smoke-desktop.mjs",
-    "test:ui": "node scripts/verify-ui.mjs",
-    "test:platform": "python -m pytest tests/test_platform.py -q",
-    "test:platform:ui": "node scripts/verify-platform.mjs",
+    "test:desktop": "node scripts/smoke-flowkey.mjs",
+    "test:ui": "node scripts/verify-flowkey.mjs",
     "format:check": "prettier --check src scripts package.json tsconfig.json vite.config.ts vitest.config.ts src-tauri/tauri.conf.json src-tauri/capabilities/main.json",
     "test:flowkey": "python scripts/verify-flowkey-engine.py",
     "test:flowkey:ui": "node scripts/verify-flowkey.mjs"

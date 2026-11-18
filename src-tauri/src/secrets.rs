@@ -70,44 +70,10 @@ pub fn unprotect(text: &str) -> Result<String, String> {
 #[cfg(all(test, windows))]
 mod tests {
     #[test]
-    fn dpapi_matches_legacy_base64_format() {
+    fn dpapi_round_trip_preserves_utf8() {
         let text = "测试-key-123";
         let encrypted = super::protect(text).unwrap();
         assert!(!encrypted.contains(text));
         assert_eq!(super::unprotect(&encrypted).unwrap(), text);
-    }
-    #[test]
-    fn python_legacy_and_rust_dpapi_are_interoperable() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap();
-        let output = std::process::Command::new("python")
-            .current_dir(root)
-            .args([
-                "-c",
-                "from workbench.core import protect; print(protect('legacy-test-value'))",
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let encrypted = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            super::unprotect(encrypted.trim()).unwrap(),
-            "legacy-test-value"
-        );
-        use std::io::Write;
-        let mut child=std::process::Command::new("python").current_dir(root).args(["-c","import sys; from workbench.core import protect; print(protect(sys.stdin.read(), decrypt=True))"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(super::protect("rust-test-value").unwrap().as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success());
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap().trim(),
-            "rust-test-value"
-        );
     }
 }

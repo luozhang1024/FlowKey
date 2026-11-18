@@ -29,7 +29,7 @@ await context.addInitScript(() => {
     models: ["gpt-6.1-sol", "gpt-5.4"],
     conversations: [],
     prompts: [],
-    version: "1.0.0",
+    version: "1.0.1",
     runtimeVersion: "0.152.1",
   };
   const channel = (c, event) => {

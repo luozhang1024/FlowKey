@@ -1,11 +1,13 @@
 # FlowKey
 
-FlowKey 1.0.0 is a Windows AI work assistant powered by a bundled native Codex runtime. End users do not need Node.js. Credentials are handled by Rust and protected with Windows DPAPI.
+FlowKey is a Windows AI work assistant with a bundled native Codex runtime. End users do not need Node.js. Rust handles credentials protected by Windows DPAPI.
 
-The composer adds text files and images, including pasted screenshots. Prompts and Skills live in Settings. Settings also provides usage statistics, themes, and stable-release update checks with a link to GitHub downloads.
+Version 1.0.1 removes the obsolete server, wallet, SSH tools, remote repair scripts, old desktop UI and installer agreement. The installer no longer displays the previous product license page. Actual third-party notices remain included. Existing user data is preserved.
 
-Download the installer and SHA-256 checksums from [Releases](https://github.com/luozhang1024/FlowKey/releases). This repository is private: authorized GitHub access is required. The client stores no GitHub token; use the release-page button and sign in to view private updates.
+Use `npm ci`, prepare the pinned runtime with `scripts/prepare-flowkey-runtime.py`, then run `npm run tauri dev`. Test with `npm test`, `npm run test:ui`, `npm run test:flowkey` and Cargo tests. Python fixtures require only the standard library. Build committed source with `npm run desktop:build`; installers and checksums go to `dist/flowkey/v1.0.1/`.
 
-Data remains in `%LOCALAPPDATA%/FlowKey` across upgrades. Image support depends on the selected model and API service.
+The independent `storefront/` is a FlowKey card-store test project and is not bundled with the desktop app.
 
-See [中文说明](README.md), [release procedure](docs/flowkey-release.md), [license](LICENSE), and [third-party notices](THIRD_PARTY_NOTICES.md). Legacy modules and migration data remain available.
+[Releases](https://github.com/luozhang1024/FlowKey/releases) require authorized GitHub access while the repository is private. Updates use the release-page download followed by manual installation. Data lives in `%LOCALAPPDATA%/FlowKey`.
+
+[中文说明](README.md) · [Copyright](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

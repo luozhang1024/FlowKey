@@ -43,7 +43,10 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     server=start_fixture()
     executable=ROOT/'build/flowkey-runtime/bin/codex.exe'
-    with tempfile.TemporaryDirectory(prefix='flowkey-engine-') as directory:
+    # Codex helper processes can briefly retain Windows handles after exit.
+    # Leave any locked disposable test files under the ignored build directory.
+    (ROOT / 'build').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='flowkey-engine-', dir=ROOT / 'build', ignore_cleanup_errors=True) as directory:
         root=Path(directory)
         home=root/'codex';home.mkdir()
         (home/'config.toml').write_text(f'''model_provider = "flowkey"
@@ -77,7 +80,7 @@ requires_openai_auth = false
                 if predicate(event):return event
             raise RuntimeError('Protocol timeout')
         try:
-            send({'id':1,'method':'initialize','params':{'clientInfo':{'name':'FlowKey','version':'1.0.0'},'capabilities':{'experimentalApi':True}}})
+            send({'id':1,'method':'initialize','params':{'clientInfo':{'name':'FlowKey','version':'1.0.1'},'capabilities':{'experimentalApi':True}}})
             wait(lambda e:e.get('id')==1)
             send({'method':'initialized','params':{}})
             send({'id':2,'method':'thread/start','params':{'model':'fixture-model','modelProvider':'flowkey','cwd':str(root),'approvalPolicy':'untrusted','sandbox':'read-only'}})

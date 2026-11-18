@@ -1,4 +1,4 @@
-//! FlowKey runs independently of the legacy account, SSH and billing application.
+//! FlowKey desktop application: private runtime, credentials and local conversations.
 mod images;
 mod runtime;
 mod sessions;
@@ -23,7 +23,7 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 fn atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    crate::store::atomic_write(path, bytes)
+    crate::platform::atomic_write(path, bytes)
 }
 fn database(state: &FlowState) -> Result<Connection, String> {
     Connection::open(state.root.join("flowkey.sqlite3")).map_err(err)
