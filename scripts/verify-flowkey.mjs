@@ -104,11 +104,24 @@ await context.addInitScript(() => {
   };
 });
 const page = await context.newPage();
+const externalRequests = [];
+page.on("request", (request) => {
+  if (
+    /^https?:/.test(request.url()) &&
+    !request.url().startsWith("http://127.0.0.1:1435/")
+  )
+    externalRequests.push(request.url());
+});
 try {
   await page.goto("http://127.0.0.1:1435");
   await expect(
     page.getByRole("heading", { name: "让想法，变成现实。" }),
   ).toBeVisible();
+  await expect(page.locator(".fk-robot-scene.is-ready canvas")).toBeVisible();
+  await expect(page.locator(".fk-robot-scene canvas")).toHaveCSS(
+    "opacity",
+    "1",
+  );
   await page.screenshot({ path: `${output}/activation.png` });
   await page.getByLabel("卡密", { exact: true }).fill("bad");
   await page.getByRole("button", { name: "验证并开始使用" }).click();
@@ -121,10 +134,18 @@ try {
     page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "关闭提示" }).click();
+  await expect(page.locator(".fk-robot-scene.is-ready canvas")).toBeVisible();
+  await expect(page.locator(".fk-robot-scene canvas")).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  await expect(page.locator(".fk-welcome-copy")).toHaveCSS("opacity", "1");
+  await expect(page.locator(".fk-suggestions")).toHaveCSS("opacity", "1");
   await page.screenshot({ path: `${output}/home.png` });
   await page.getByLabel("输入消息").fill("帮我梳理项目结构");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await expect(page.locator(".fk-robot-scene")).toHaveCount(0);
   await page.screenshot({ path: `${output}/conversation.png` });
   await page.reload();
   await page
@@ -156,6 +177,35 @@ try {
     )
     .toBe(true);
   await page.screenshot({ path: `${output}/compact.png` });
+  await page.getByRole("button", { name: /新建对话/ }).click();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".fk-robot-scene.is-ready canvas")).toBeVisible();
+  await page.screenshot({ path: `${output}/dark-home-compact.png` });
+  await page.setViewportSize({ width: 680, height: 680 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    )
+    .toBe(true);
+  await expect(page.getByLabel("输入消息")).toBeInViewport();
+  await page.screenshot({ path: `${output}/small-home.png` });
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+      if (String(kind).includes("webgl")) return null;
+      return original.call(this, kind, ...args);
+    };
+  });
+  await page.reload();
+  await expect(page.locator(".fk-robot-fallback")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
+  ).toBeVisible();
+  await page.screenshot({ path: `${output}/no-webgl.png` });
+  await page.getByLabel("输入消息").fill("没有 WebGL 也能正常聊天");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  expect(externalRequests).toEqual([]);
   console.log(
     JSON.stringify({
       result: "passed",
@@ -166,6 +216,9 @@ try {
       prompts: true,
       skills: true,
       theme: true,
+      local_robot: true,
+      webgl_fallback: true,
+      reduced_motion: true,
       output,
     }),
   );

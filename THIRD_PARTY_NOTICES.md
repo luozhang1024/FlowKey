@@ -1,5 +1,33 @@
 # 第三方组件与许可
 
+## FlowKey 3D 工作伙伴（2026-11-18）
+
+欢迎页和激活页采用 three.js 0.160.0 及其 RoundedBoxGeometry、RoomEnvironment addons，来源为 npm `three@0.160.0`（https://github.com/mrdoob/three.js/tree/r160）。完整 MIT 声明如下，随本文件一同分发。机器人几何、界面及动画由本项目实现；用户提供的 Nova Agent 提示词仅作为视觉方向参考，未引入该网站的源码、品牌、评价、字体或图像。未移植社区版贡献。
+
+```text
+The MIT License
+
+Copyright © 2010-2023 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## FlowKey 3.0 原生运行组件
 
 FlowKey 离线包随附官方 npm 原生分发 `@openai/codex@0.152.1-win32-x64` 中的 Codex 可执行程序、Code Mode Host、Windows 命令运行与沙箱辅助程序，以及分发内的 ripgrep。构建时原样复制，逐文件记录 SHA-256；不将这些二进制提交到 Git。Codex 采用 Apache-2.0，完整文本与上游 NOTICE 见 `docs/licenses/codex-Apache-2.0.txt`、`docs/licenses/codex-NOTICE.txt`，来源为 `openai/codex` 的 `rust-v0.152.1`；ripgrep MIT 声明见 `docs/licenses/ripgrep-MIT.txt`。这些声明随安装包保存。FlowKey 原创图标位于 `image/FlowKey.svg`，不使用 ChatGPT 或 Cherry Studio 的图形资产。

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirm, open, save as saveFile } from "@tauri-apps/plugin-dialog";
@@ -14,6 +14,44 @@ import type {
 
 const uid = () => crypto.randomUUID();
 const native = () => "__TAURI_INTERNALS__" in window;
+const RobotScene = lazy(() => import("./RobotScene"));
+
+function RobotStage({ onboarding = false }: { onboarding?: boolean }) {
+  return (
+    <div className={`fk-robot-stage ${onboarding ? "onboarding" : ""}`}>
+      <span className="fk-stage-index">01 / FLOW COMPANION</span>
+      <Suspense
+        fallback={
+          <div className="fk-robot-scene" aria-hidden="true">
+            <div className="fk-robot-fallback">
+              <div className="fk-robot-face">
+                <i />
+                <i />
+              </div>
+              <span>F</span>
+            </div>
+          </div>
+        }
+      >
+        <RobotScene />
+      </Suspense>
+      <span className="fk-stage-caption">
+        <i /> 从想法出发，向完成靠近。
+      </span>
+      {onboarding && (
+        <div className="fk-stage-headline">
+          <span>YOUR IDEAS.</span>
+          <strong>
+            灵感就位。
+            <br />
+            <em>即刻心流。</em>
+          </strong>
+          <p>对话 · 创作 · 本机协作</p>
+        </div>
+      )}
+    </div>
+  );
+}
 function operationText(detail: string) {
   try {
     const value = JSON.parse(detail);
@@ -597,7 +635,9 @@ export function FlowKey() {
       </div>
       {phase !== "chat" ? (
         <main className="fk-onboarding">
-          <div className="fk-onboarding-art" />
+          <div className="fk-onboarding-art">
+            <RobotStage onboarding />
+          </div>
           <div className="fk-onboarding-card">
             <Mark />
             <span className="fk-eyebrow">YOUR IDEAS, IN FLOW.</span>
@@ -790,11 +830,25 @@ export function FlowKey() {
               >
                 {!current?.messages.length ? (
                   <section className="fk-welcome">
-                    <div className="fk-welcome-mark">
-                      <Mark />
+                    <div className="fk-welcome-hero">
+                      <div className="fk-welcome-copy">
+                        <span className="fk-eyebrow">
+                          A LITTLE SPARK. A NEW FLOW.
+                        </span>
+                        <h1>今天，我们一起完成什么？</h1>
+                        <p>
+                          把灵感交给对话，
+                          <br />
+                          让下一步，自然发生。
+                        </p>
+                        <div className="fk-capabilities">
+                          <span>01 / 对话</span>
+                          <span>02 / 创作</span>
+                          <span>03 / 文件协作</span>
+                        </div>
+                      </div>
+                      <RobotStage />
                     </div>
-                    <h1>今天，我们一起完成什么？</h1>
-                    <p>从一个问题，到一个完成的任务。</p>
                     <div className="fk-suggestions">
                       {[
                         {
