@@ -8,7 +8,13 @@ const server = await createServer({
   server: { port: 1435, strictPort: true, host: "127.0.0.1" },
 });
 await server.listen();
-const browser = await chromium.launch({ channel: "msedge" });
+const browser = await chromium.launch({
+  channel: "msedge",
+  args: process.env.CI
+    ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+    : [],
+});
+expect.configure({ timeout: process.env.CI ? 20000 : 5000 });
 const context = await browser.newContext({
   viewport: { width: 1320, height: 900 },
 });
