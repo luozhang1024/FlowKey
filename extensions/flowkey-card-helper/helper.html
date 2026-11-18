@@ -15,6 +15,35 @@
           <p>创建限额密钥 → 生成卡密 → 复制并打开 QQ 邮箱</p>
         </div>
       </header>
+      <details id="settings">
+        <summary>登录配置</summary>
+        <label
+          >登录账号<input
+            id="account"
+            type="email"
+            value="2473018942@qq.com"
+            autocomplete="off"
+        /></label>
+        <label
+          >登录密码<input
+            id="password"
+            type="password"
+            autocomplete="off"
+            placeholder="由你填写，仅当前浏览器会话保留"
+        /></label>
+        <label class="check"
+          ><input id="auto-login" type="checkbox" />未登录时自动登录本站</label
+        >
+        <small
+          >账号及开关保存在本机，密码仅存于扩展会话，关闭浏览器后清除。验证码需要你手动完成。</small
+        >
+        <button id="save-settings" class="secondary" type="button">
+          保存登录配置
+        </button>
+        <button id="login" class="secondary" type="button">
+          前往登录 / 重试登录
+        </button>
+      </details>
       <form id="form">
         <label
           >密钥名称<input
@@ -24,6 +53,17 @@
             placeholder="例如：客户名称-20261118-01"
             autocomplete="off"
         /></label>
+        <label
+          >API 分组<select id="group">
+            <option value="codex">codex</option>
+            <option value="codex-不降智">codex-不降智</option>
+            <option value="codex-福利">codex-福利</option>
+            <option value="codex-稳">codex-稳</option>
+          </select></label
+        >
+        <button id="load-groups" type="button" class="secondary">
+          读取站点分组
+        </button>
         <div class="grid">
           <label
             >金额<input
@@ -46,7 +86,7 @@
           /></label>
         </div>
         <div class="preview">
-          Codex 分组 · 有限配额<strong id="quota">额度（USD）：—</strong
+          所选分组 · 有限配额<strong id="quota">额度（USD）：—</strong
           ><small
             >金额 × 倍率，直接填写站点的 USD
             额度；不进行人民币汇率换算，也不修改站点分组计费倍率。</small

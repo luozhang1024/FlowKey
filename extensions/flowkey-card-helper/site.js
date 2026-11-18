@@ -138,7 +138,15 @@
       return state === "checked";
     throw new Error("无法可靠读取无限配额开关状态，已停止。");
   }
-  async function prepare({ name, quota }) {
+  const optionName = (element) =>
+    (element instanceof HTMLOptionElement
+      ? element.value || text(element)
+      : element.getAttribute("data-value") ||
+        (element.innerText || element.textContent || "").trim().split(/\s+/)[0]
+    ).trim();
+  const exactGroup = (element, name) =>
+    optionName(element).toLowerCase() === name.toLowerCase();
+  async function prepare({ name, quota, group: groupName = "codex" }) {
     if (dialog()) throw new Error("请先关闭站点当前编辑弹窗，再从助手开始。");
     if (!button(["创建 API 密钥", "创建API密钥", "Create API Key"])) {
       click(
@@ -181,12 +189,11 @@
       "分组选择框",
     );
     if (group instanceof HTMLSelectElement) {
-      const options = [...group.options].filter(
-        (o) =>
-          /\bcodex\b/i.test(o.textContent) || o.value.toLowerCase() === "codex",
+      const options = [...group.options].filter((o) =>
+        exactGroup(o, groupName),
       );
       if (options.length !== 1)
-        throw new Error("Codex 分组不存在或不唯一，请核对分组。");
+        throw new Error("所选分组不存在或不唯一，请核对完整分组名称。");
       group.value = options[0].value;
       group.dispatchEvent(new Event("change", { bubbles: true }));
     } else {
@@ -194,9 +201,9 @@
       const option = await wait(() => {
         const options = all(
           '[role="option"],.semi-select-option,[cmdk-item]',
-        ).filter((e) => /\bcodex\b/i.test(text(e)));
+        ).filter((e) => exactGroup(e, groupName));
         if (options.length > 1)
-          throw new Error("有多个 Codex 分组，无法唯一匹配，已停止。");
+          throw new Error("所选分组存在重名，无法唯一匹配，已停止。");
         return options[0];
       }, "Codex 分组");
       click(option);
@@ -216,11 +223,57 @@
     }, "额度 (USD) 输入框");
     setInput(quotaField, quota);
     await sleep(200);
-    verify(name, quota);
-    prepared = { name, quota, root: dialog() };
+    verify(name, quota, groupName);
+    prepared = { name, quota, group: groupName, root: dialog() };
     return {};
   }
-  function verify(name, quota) {
+  async function listGroups() {
+    if (dialog()) throw new Error("请先关闭站点当前编辑弹窗，再读取分组。");
+    if (!button(["创建 API 密钥", "创建API密钥", "Create API Key"]))
+      click(
+        await wait(
+          () => button(["API 密钥", "API密钥", "API Keys"]),
+          "API 密钥导航",
+        ),
+      );
+    click(
+      await wait(
+        () => button(["创建 API 密钥", "创建API密钥", "Create API Key"]),
+        "创建按钮",
+      ),
+    );
+    const root = await wait(dialog, "创建弹窗");
+    const group = await wait(
+      () =>
+        labelled(
+          ["分组", "选择分组", "Group", "Token Group"],
+          '[role="combobox"],select',
+          root,
+        ),
+      "分组选择框",
+    );
+    if (!(group instanceof HTMLSelectElement)) click(group);
+    const options = await wait(() => {
+      const list =
+        group instanceof HTMLSelectElement
+          ? [...group.options]
+          : all('[role="option"],.semi-select-option,[cmdk-item]');
+      return list.length && list;
+    }, "分组选项");
+    const groups = [...new Set(options.map(optionName).filter(Boolean))];
+    if (!(group instanceof HTMLSelectElement)) {
+      click(options[0]);
+      await sleep(100);
+    }
+    const close =
+      button(["取消", "Cancel", "关闭", "Close"], root) ||
+      all("button", root).find((e) => e.querySelector("svg.lucide-x"));
+    if (!close) throw new Error("找不到关闭按钮，请手动关闭创建弹窗后重试。");
+    click(close);
+    await wait(() => !dialog(), "关闭未提交表单");
+    return { groups };
+  }
+  function verify(name, quota, groupName = "codex") {
     const root = dialog();
     if (!root || nameInput(root)?.value.trim() !== name)
       throw new Error("名称回读不一致，未保存。");
@@ -233,8 +286,14 @@
       group instanceof HTMLSelectElement
         ? group.selectedOptions[0]?.textContent
         : text(group);
-    if (!/\bcodex\b/i.test(groupText || ""))
-      throw new Error("Codex 分组回读失败，未保存。");
+    if (
+      !group ||
+      (group instanceof HTMLSelectElement
+        ? group.value
+        : (groupText || "").trim().split(/\s+/)[0]
+      ).toLowerCase() !== groupName.toLowerCase()
+    )
+      throw new Error("所选分组回读不一致，未保存。");
     const unlimited = unlimitedSwitch(root),
       field = quotaInput(root);
     if (!unlimited || checked(unlimited))
@@ -265,15 +324,16 @@
         .join("")
     );
   }
-  async function save({ name, quota }) {
+  async function save({ name, quota, group: groupName = "codex" }) {
     if (
       !prepared ||
       prepared.name !== name ||
       prepared.quota !== quota ||
+      prepared.group !== groupName ||
       prepared.root !== dialog()
     )
       throw new Error("表单已改变，未保存。");
-    verify(name, quota);
+    verify(name, quota, groupName);
     const saveButton = button(
       [
         "保存修改",
@@ -336,8 +396,12 @@
     (async () => {
       if (location.origin !== "https://aicodelink.top")
         throw new Error("仅支持 aicodelink.top。");
-      const { name, quota } = message.payload || {};
+      if (message.action === "groups") return listGroups();
+      const { name, quota, group = "codex" } = message.payload || {};
       if (
+        typeof group !== "string" ||
+        !group.trim() ||
+        group.length > 200 ||
         typeof name !== "string" ||
         !name.trim() ||
         name.length > 100 ||
@@ -345,8 +409,8 @@
         Number(quota) <= 0
       )
         throw new Error("任务参数无效。");
-      if (message.action === "prepare") return prepare({ name, quota });
-      if (message.action === "save") return save({ name, quota });
+      if (message.action === "prepare") return prepare({ name, quota, group });
+      if (message.action === "save") return save({ name, quota, group });
       throw new Error("未知操作。");
     })()
       .then((result) => respond({ ok: true, ...result }))

@@ -38,9 +38,10 @@ document.querySelector('#main').innerHTML='<h1>API 密钥</h1><input placeholder
 if(window.variant==='duplicate')document.querySelector('#rows').innerHTML='<tr><td>fixture-customer</td><td>sk-masked***</td></tr>';
 document.querySelector('#create').onclick=()=>{
 const modal=document.createElement('section');modal.setAttribute('role','dialog');
-modal.innerHTML='<label for="name">名称</label><input id="name"><label for="group">分组</label><button id="group" role="combobox" aria-labelledby="group-label">选择分组</button><span id="group-label">分组</span><label for="unlimited">无限配额</label><button id="unlimited" role="switch" aria-checked="true"></button><label for="quota">额度 (USD)</label><input id="quota" type="number" value="500" disabled><button id="save">保存修改</button>';
+modal.innerHTML='<label for="name">名称</label><input id="name"><label for="group">分组</label><button id="group" role="combobox" aria-labelledby="group-label">选择分组</button><span id="group-label">分组</span><label for="unlimited">无限配额</label><button id="unlimited" role="switch" aria-checked="true"></button><label for="quota">额度 (USD)</label><input id="quota" type="number" value="500" disabled><button id="save">保存修改</button><button id="cancel">取消</button>';
 document.body.append(modal);
-document.querySelector('#group').onclick=()=>{const list=document.createElement('div');list.setAttribute('role','listbox');list.innerHTML='<button role="option">codex · 0.5x</button><button role="option">default</button>';if(window.variant==='ambiguous')list.innerHTML+='<button role="option">codex special</button>';document.body.append(list);list.querySelectorAll('button').forEach(b=>b.onclick=()=>{document.querySelector('#group').textContent=b.textContent;list.remove()})};
+document.querySelector('#cancel').onclick=()=>modal.remove();
+document.querySelector('#group').onclick=()=>{const list=document.createElement('div');list.setAttribute('role','listbox');list.innerHTML='<button role="option">codex · 0.5x</button><button role="option">default</button>';if(window.variant==='ambiguous')list.innerHTML+='<button role="option">codex special</button>';if(window.variant==='multiple')list.innerHTML+='<button role="option">codex-不降智 0.25x 纯pro号池</button><button role="option">codex-福利 1x</button><button role="option">codex-稳 0.25x</button>';document.body.append(list);list.querySelectorAll('button').forEach(b=>b.onclick=()=>{document.querySelector('#group').textContent=b.textContent;list.remove()})};
 document.querySelector('#unlimited').onclick=()=>{const b=document.querySelector('#unlimited');b.setAttribute('aria-checked',b.getAttribute('aria-checked')==='true'?'false':'true');document.querySelector('#quota').disabled=b.getAttribute('aria-checked')==='true'};
 document.querySelector('#save').onclick=()=>{
 window.saved++;window.savedForm={name:document.querySelector('#name').value,group:document.querySelector('#group').textContent,unlimited:document.querySelector('#unlimited').getAttribute('aria-checked'),quota:document.querySelector('#quota').value};
@@ -92,6 +93,40 @@ try {
   await setup("ambiguous");
   assert.equal((await call("prepare")).ok, false);
   assert.equal(await page.evaluate(() => window.saved), 0);
+  await setup("multiple");
+  const discovered = await call("groups");
+  assert.deepEqual(discovered.groups, [
+    "codex",
+    "default",
+    "codex-不降智",
+    "codex-福利",
+    "codex-稳",
+  ]);
+  assert.equal(await page.locator('[role="dialog"]').count(), 0);
+  assert.equal(await page.evaluate(() => window.saved), 0);
+  for (const group of ["codex", "codex-不降智", "codex-福利", "codex-稳"]) {
+    await setup("multiple");
+    const selected = { ...payload, group };
+    assert.equal(
+      (await page.evaluate((p) => window.call("prepare", p), selected)).ok,
+      true,
+    );
+    assert.equal(
+      (await page.evaluate((p) => window.call("save", p), selected)).ok,
+      true,
+    );
+    assert.ok(
+      (await page.evaluate(() => window.savedForm.group)).startsWith(group),
+    );
+  }
+  await setup("multiple");
+  assert.equal((await call("prepare")).ok, true);
+  await page.locator("#group").click();
+  await page
+    .getByRole("option", { name: "codex-福利 1x", exact: true })
+    .click();
+  assert.equal((await call("save")).ok, false);
+  assert.equal(await page.evaluate(() => window.saved), 0);
   await setup();
   assert.equal((await call("prepare")).ok, true);
   await page.locator("#quota").fill("999");
@@ -124,6 +159,17 @@ try {
       },
     });
     window.chrome = {
+      runtime: {
+        async sendMessage() {
+          return {
+            ok: true,
+            account: "2473018942@qq.com",
+            autoLogin: false,
+            group: "codex",
+            password: "",
+          };
+        },
+      },
       tabs: {
         async get() {
           return { id: 42, url: "https://aicodelink.top/dashboard/overview" };
@@ -149,6 +195,7 @@ try {
       },
       scripting: { async executeScript() {} },
       storage: {
+        local: { async set() {} },
         session: {
           async get(key) {
             return { [key]: window.jobStorage[key] };

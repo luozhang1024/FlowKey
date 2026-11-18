@@ -187,3 +187,44 @@ footer {
 .launcher button {
   width: 100%;
 }
+
+body {
+  padding: 12px;
+}
+main {
+  padding: 20px;
+  border-radius: 12px;
+}
+header {
+  margin-bottom: 14px;
+}
+h1 {
+  font-size: 19px;
+}
+select {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #d9d9ce;
+  border-radius: 8px;
+  background: #fff;
+  color: #252620;
+}
+#load-groups {
+  margin: -8px 0 16px;
+}
+#settings {
+  margin: 0 0 20px;
+  padding: 0 0 14px;
+  border-top: 0;
+  border-bottom: 1px solid #e7e6df;
+}
+#settings label:first-of-type {
+  margin-top: 12px;
+}
+.check {
+  flex-direction: row;
+  align-items: center;
+}
+.check input {
+  width: auto;
+}
