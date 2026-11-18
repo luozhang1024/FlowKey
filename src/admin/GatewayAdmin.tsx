@@ -19,7 +19,6 @@ interface Route extends ModelRoute {
   enabled: boolean;
   has_key: boolean;
   has_proxy: boolean;
-  use_platform_proxy: boolean;
   pricing: Pricing | null;
 }
 interface Usage {
@@ -54,15 +53,14 @@ const empty = () => ({
   cache_write_rate: 12,
   enabled: false,
   max_output: 4096,
-  proxy_mode: "platform",
-  use_platform_proxy: true,
+  proxy_mode: "direct",
   pricing: null as Pricing | null,
 });
 export function GatewayAdmin({
   section,
   totp,
 }: {
-  section: "models" | "billing" | "egress";
+  section: "models" | "billing";
   totp: string;
 }) {
   const [routes, setRoutes] = useState<Route[]>([]);
@@ -78,16 +76,7 @@ export function GatewayAdmin({
   const [cost, setCost] = useState("0");
   const [reason, setReason] = useState("");
   const [query, setQuery] = useState("");
-  const [node, setNode] = useState("");
-  const [configured, setConfigured] = useState(false);
   async function refresh() {
-    if (section === "egress") {
-      const result = await platform.request<{ configured: boolean }>(
-        "/admin/settings/egress",
-      );
-      setConfigured(result.configured);
-      return;
-    }
     const [r, u, w] = await Promise.all([
       platform.request<Route[]>("/admin/models"),
       platform.request<Usage[]>("/admin/usage"),
@@ -126,49 +115,7 @@ export function GatewayAdmin({
           {notice}
         </p>
       )}
-      {section === "egress" ? (
-        <form
-          className="ad-panel"
-          style={{ padding: 24 }}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void run(async () => {
-              await platform.request(
-                "/admin/settings/egress",
-                "POST",
-                { proxy_url: node || null },
-                totp,
-              );
-              setNode("");
-              await refresh();
-              setNotice("出口节点已保存，使用平台节点的模型将在新请求中生效");
-            });
-          }}
-        >
-          <h2>统一模型出口节点</h2>
-          <p>
-            状态：{configured ? "已配置" : "未配置"}。需要外网的模型在 API
-            配置中选择“平台统一节点”。
-          </p>
-          <label>
-            HTTP(S) / SOCKS5 节点地址
-            <input
-              type="password"
-              autoComplete="new-password"
-              placeholder="socks5://user:password@host:1080（留空保留）"
-              value={node}
-              onChange={(e) => setNode(e.target.value)}
-            />
-          </label>
-          <p className="gateway-admin-note">
-            节点凭据仅加密保存在服务端。节点不可用时请求失败，不自动回退直连。已有独立代理可逐个迁移。
-          </p>
-          <button disabled={busy || !node} type="submit">
-            保存节点
-          </button>
-        </form>
-      ) : (
-        <div className="ad-toolbar">
+      <div className="ad-toolbar">
           <input
             aria-label="搜索模型或用户"
             placeholder="搜索模型或用户邮箱"
@@ -186,7 +133,6 @@ export function GatewayAdmin({
             )}
           </div>
         </div>
-      )}
       {section === "models" && (
         <>
           <p className="gateway-admin-note">
@@ -232,13 +178,7 @@ export function GatewayAdmin({
                       <td>
                         {yuan(r.cache_read_rate)} / {yuan(r.cache_write_rate)}
                       </td>
-                      <td>
-                        {r.use_platform_proxy
-                          ? "平台统一节点"
-                          : r.has_proxy
-                            ? "独立代理"
-                            : "直连"}
-                      </td>
+                      <td>{r.has_proxy ? "独立代理" : "直连"}</td>
                       <td>{r.enabled ? "已发布" : "已停用"}</td>
                       <td>
                         <button
@@ -252,11 +192,7 @@ export function GatewayAdmin({
                               cache_write_rate: r.cache_write_rate / 1e6,
                               api_key: "",
                               proxy_url: "",
-                              proxy_mode: r.use_platform_proxy
-                                ? "platform"
-                                : r.has_proxy
-                                  ? "keep"
-                                  : "direct",
+                              proxy_mode: r.has_proxy ? "keep" : "direct",
                             })
                           }
                         >
@@ -393,11 +329,10 @@ export function GatewayAdmin({
                   "POST",
                   {
                     ...allowed,
-                    use_platform_proxy: proxy_mode === "platform",
                     proxy_url:
                       proxy_mode === "keep"
                         ? null
-                        : proxy_mode === "direct" || proxy_mode === "platform"
+                        : proxy_mode === "direct"
                           ? ""
                           : body.proxy_url,
                     ...Object.fromEntries(
@@ -690,7 +625,6 @@ export function GatewayAdmin({
                     setEditing({ ...editing, proxy_mode: e.target.value })
                   }
                 >
-                  <option value="platform">平台统一节点（需要外网）</option>
                   <option value="direct">直接连接（无需外网节点）</option>
                   <option value="set">设置 HTTP / SOCKS5 代理</option>
                   {editing.id && <option value="keep">保留原代理配置</option>}

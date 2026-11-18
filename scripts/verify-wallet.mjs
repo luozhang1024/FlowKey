@@ -117,19 +117,9 @@ try {
     admin.getByRole("heading", { name: "数据概览", exact: true }),
   ).toBeVisible();
   stage = "model configuration";
-  await admin.getByRole("button", { name: "出口节点", exact: true }).click();
-  await admin
-    .getByLabel("HTTP(S) / SOCKS5 节点地址")
-    .fill("socks5://fixture-user:fixture-password@proxy.example.test:1080");
-  await admin.getByRole("button", { name: "保存节点", exact: true }).click();
   await expect(
-    admin.getByText("状态：已配置。", { exact: false }),
-  ).toBeVisible();
-  await expect(admin.getByLabel("HTTP(S) / SOCKS5 节点地址")).toHaveValue("");
-  await admin.screenshot({
-    path: join(output, "admin-egress.png"),
-    fullPage: true,
-  });
+    admin.getByRole("button", { name: "出口节点", exact: true }),
+  ).toHaveCount(0);
   await admin.getByRole("button", { name: "API 配置", exact: true }).click();
   await admin
     .getByRole("button", { name: "＋ 添加模型 API", exact: true })

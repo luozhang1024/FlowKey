@@ -13,7 +13,7 @@ CLI 工具、模型、供应商分别建模：Codex、Claude Code 是工具，De
 ```text
 src/
   frontend/         用户工作台、钱包页面、前台组件及其测试和样式
-  admin/            管理控制台、API 配置、出口节点与运营页面
+  admin/            管理控制台、API 配置与运营页面
   shared/           登录、API 客户端、类型契约、国际化、基础样式
 backend/            独立 Python 服务（不依赖 Tauri）
   app.py            账号、权限、用户、环境、订阅、订单和管理 API
@@ -44,7 +44,6 @@ scripts/            构建、验证和部署脚本
 | --- | --- | --- |
 | 数据概览 | 用户、已发布模型、工作环境、网关调用次数和管理入口 | 渠道健康、错误率、延迟和成本趋势 |
 | API 配置 | 工具对应模型、上游 API、加密密钥、发布状态、价格和出口策略 | 独立供应商渠道、多模型复用、测试、分组与故障转移 |
-| 出口节点 | 服务端统一 HTTP(S)/SOCKS5 节点，多模型共用 | 多节点、节点组、健康检查、优先级和切换记录 |
 | 用户管理 | 用户、设备、环境、余额及订阅详情 | 冻结解冻、分组、限速和令牌撤销 |
 | 充值与订阅 | 充值订单入口、现有用户订阅查询和权益详情 | 新订阅商品、发放、续期、取消和退款规则 |
 | 用量日志 | 请求、Token、金额、余额冻结与人工对账 | 按渠道和环境筛选、异常告警 |
@@ -55,15 +54,10 @@ scripts/            构建、验证和部署脚本
 ## 模型调用与网络出口
 
 ```text
-前台对话 / CLI → 平台模型网关 → 上游模型 API
-                                  ↑
-                       需要外网：平台统一出口节点
-                       国内直连：管理员显式选择直连
+前台对话 / CLI → 平台模型网关 → 上游模型 API（默认直连）
 ```
 
-新建模型默认选择平台统一节点。已有独立代理保持兼容，由管理员逐项迁移。统一节点未配置时，请求在冻结余额前返回 503；代理失败不会静默直连或自动重放请求。变更只影响新请求，已有流式连接继续使用原连接。
-
-节点由 `/admin/settings/egress` 管理，只返回是否配置。写入要求管理员权限，保留可选操作验证码与审计。节点使用服务器 `EDGE_ENCRYPTION_KEY` 加密存入 `platform_settings`；出口策略存于 `model_routes.use_platform_proxy`，旧库启动自动补列。现阶段节点用于平台模型 API，不自动用于 SSH、工具下载或用户网页流量。
+2026-11-17 按用户要求删除后台「出口节点」页面和 `/admin/settings/egress` 接口。新建模型默认直连；此前标记为「平台统一节点」的模型改为直连，不再因节点未配置返回 503。`model_routes.use_platform_proxy` 列保留以兼容旧库，网关不再读取。单个模型仍可填写独立 HTTP(S)/SOCKS5 代理，代理失败不回退直连。后台不解析 vless、vmess、ss 订阅链接。
 
 ## New API 参考边界
 
@@ -79,6 +73,6 @@ scripts/            构建、验证和部署脚本
 
 ## 验证与部署
 
-运行 `npm test`、`npm run build`、`python -m pytest tests/test_gateway.py tests/test_platform.py -q` 和钱包/API 浏览器验收。覆盖节点权限、凭据隔离、加密存储、实际转发和缺少节点不冻结余额。
+运行 `npm test`、`npm run build`、`python -m pytest tests/test_gateway.py tests/test_platform.py -q` 和钱包/API 浏览器验收。覆盖凭据隔离、加密存储、实际转发，以及旧「平台统一节点」模型改为直连。
 
 LPB3568 沿用 `/opt/edge-switch/backend`、`/opt/edge-switch/web` 和现有 systemd/nginx。更新前备份程序与数据库，保留账号、凭据、收款设置和端口。部署入口见 [platform-stage-a.md](platform-stage-a.md)。

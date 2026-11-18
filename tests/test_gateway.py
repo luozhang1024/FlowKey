@@ -133,7 +133,7 @@ def test_reference_fetch_has_fixed_destination_no_credentials_and_safe_failure()
 
 def route_write(route):
     fields = ('id', 'name', 'tool', 'base_url', 'model', *('input_rate', 'output_rate', 'cache_read_rate', 'cache_write_rate'),
-              'enabled', 'max_output', 'use_platform_proxy')
+              'enabled', 'max_output')
     return {key: route[key] for key in fields}
 
 
@@ -201,26 +201,20 @@ def test_discount_rounding_and_legacy_database_migration(tmp_path):
     assert {'pricing', 'use_platform_proxy'} <= columns
 
 
-def test_platform_egress_is_private_required_and_used(env):
+def test_removed_platform_egress_falls_back_to_direct(env):
     app, c, admin, member, _ = env
     fund(env)
+    # Older admin pages may still send the flag; routes saved with it must connect directly.
     route, key = model(env, proxy_url='', use_platform_proxy=True)
-    assert c.get('/admin/settings/egress', headers=member).status_code == 403
-    assert c.post('/admin/settings/egress', headers=member, json={'proxy_url': 'http://node.test:80'}).status_code == 403
-    assert invoke(env, key).status_code == 503
-    assert c.get('/wallet', headers=member).json()['held_micros'] == 0
-    assert c.post('/admin/settings/egress', headers=admin, json={'proxy_url': 'ftp://node.test:21'}).status_code == 400
-    node = 'socks5://proxy-user:proxy-password@proxy.example.test:1080'
-    result = c.post('/admin/settings/egress', headers=admin, json={'proxy_url': node})
-    assert result.json() == {'configured': True}
-    assert c.post('/admin/settings/egress', headers=admin, json={}).json() == {'configured': True}
+    assert c.get('/admin/settings/egress', headers=admin).status_code in (404, 405)
     with app.state.database.connect() as db:
-        assert node not in db.execute("SELECT value FROM platform_settings WHERE key='egress_proxy'").fetchone()[0]
-    assert 'proxy' not in str(c.get('/models', headers=member).json())
-    with mock_upstream(completion):
+        db.execute('UPDATE model_routes SET use_platform_proxy=1 WHERE id=?', (route['id'],))
+    client_type = httpx.AsyncClient
+    def factory(**kwargs):
+        assert kwargs.get('proxy') is None
+        return client_type(transport=httpx.MockTransport(completion))
+    with patch('backend.gateway.httpx.AsyncClient', side_effect=factory):
         assert invoke(env, key).status_code == 200
-    assert c.post('/admin/settings/egress', headers=admin, json={'proxy_url': ''}).json() == {'configured': False}
-    assert invoke(env, key).status_code == 503
 
 
 def test_recharge_once_no_subscription_and_immutable_money(env):

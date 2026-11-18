@@ -97,6 +97,29 @@ fn cli_text(tool: &str, value: &Value) -> Option<(bool, String)> {
     None
 }
 
+/// Failure event from Codex (`error` / `turn.failed`) or Claude Code
+/// (`is_error`). The CLI's message carries the gateway or upstream reason,
+/// which is the only way an operator can tell configuration faults apart.
+fn cli_error(value: &Value) -> Option<String> {
+    if value["type"] != "error" && value["type"] != "turn.failed" && value["is_error"] != true {
+        return None;
+    }
+    let detail: String = value["error"]["message"]
+        .as_str()
+        .or_else(|| value["message"].as_str())
+        .or_else(|| value["result"].as_str())
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(400)
+        .collect();
+    Some(if detail.trim().is_empty() {
+        "工具调用失败，请检查账户余额及后台模型配置；用量以服务器账单为准".into()
+    } else {
+        format!("工具调用失败：{}", detail.trim())
+    })
+}
+
 async fn cli(
     tool: &str,
     project: &str,
@@ -170,13 +193,8 @@ async fn cli(
             return Err("工具输出超过大小限制".into());
         }
         if let Ok(value) = serde_json::from_str::<Value>(&line) {
-            if value["type"] == "error"
-                || value["is_error"] == true
-                || value["type"] == "turn.failed"
-            {
-                return Err(
-                    "工具调用失败，请检查账户余额及后台模型配置；用量以服务器账单为准".into(),
-                );
+            if let Some(error) = cli_error(&value) {
+                return Err(error);
             }
             if let Some((delta, text)) = cli_text(tool, &value) {
                 if delta {
@@ -378,5 +396,22 @@ mod tests {
             ),
             Some((true, "piece".into()))
         );
+    }
+    #[test]
+    fn cli_failures_keep_the_reported_reason() {
+        assert_eq!(
+            cli_error(
+                &json!({"type":"turn.failed","error":{"message":"unexpected status 400: {\"detail\":\"x\"}"}})
+            ),
+            Some("工具调用失败：unexpected status 400: {\"detail\":\"x\"}".into())
+        );
+        assert_eq!(
+            cli_error(&json!({"type":"result","is_error":true,"result":"API Error: 402"})),
+            Some("工具调用失败：API Error: 402".into())
+        );
+        assert!(cli_error(&json!({"type":"error"}))
+            .unwrap()
+            .contains("后台模型配置"));
+        assert_eq!(cli_error(&json!({"type":"item.completed"})), None);
     }
 }

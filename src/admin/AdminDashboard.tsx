@@ -8,7 +8,6 @@ type Section =
   | "overview"
   | "plans"
   | "models"
-  | "egress"
   | "subscriptions"
   | "billing"
   | "orders"
@@ -100,12 +99,6 @@ const nav: { id: Section; title: string; description: string; icon: string }[] =
       title: "API 配置",
       description: "管理前台模型服务的上游 API、模型版本、密钥与计价",
       icon: "▤",
-    },
-    {
-      id: "egress",
-      title: "出口节点",
-      description: "配置需要外网的模型共同使用的服务端代理节点",
-      icon: "⇄",
     },
     {
       id: "users",
@@ -567,9 +560,7 @@ export function AdminDashboard() {
             <Empty text="数据加载失败，请点击重新加载" />
           ) : (
             <>
-              {(section === "models" ||
-                section === "billing" ||
-                section === "egress") && (
+              {(section === "models" || section === "billing") && (
                 <GatewayAdmin section={section} totp={totp} />
               )}
               {section === "subscriptions" && (
@@ -674,12 +665,9 @@ export function AdminDashboard() {
                       <h3>模型服务 → 平台网关 → 上游 API</h3>
                       <p>
                         在 API
-                        配置中发布模型版本，前台对话窗口自动显示可用模型。需要外网的模型统一使用后台出口节点。
+                        配置中发布模型版本，前台对话窗口自动显示可用模型。
                       </p>
                       <button onClick={() => go("models")}>配置 API →</button>{" "}
-                      <button onClick={() => go("egress")}>
-                        配置出口节点 →
-                      </button>{" "}
                       <button onClick={() => go("users")}>
                         管理前台用户 →
                       </button>
