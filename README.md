@@ -8,6 +8,16 @@ FlowKey 是 Windows 本机 AI 工作助手：ChatGPT 风格聊天界面，使用
 
 开发：`npm install`、准备离线运行资源后 `npm run tauri dev`。构建：`npm run desktop:build`。详见 [架构与实施方案](docs/flowkey-architecture-and-implementation.md)、[实现与验证记录](docs/flowkey-implementation-status.md)。真实 API 模型兼容性需使用有效卡密验收，不能把本机回环测试等同于生产服务验证。
 
+本机开发请统一从新目录启动，避免在旧目录安装依赖、在新目录解析源码：
+
+```powershell
+Set-Location D:\Tools\FlowKey
+npm ci
+npm run dev
+```
+
+浏览器访问 `http://127.0.0.1:1420/` 预览界面；完整桌面功能使用 `npm run tauri dev`，需事先安装 Rust 和 Visual Studio C++ 构建工具并准备离线运行资源。项目没有 `setup:local` 脚本。
+
 本仓库商业许可和第三方声明继续适用。旧代码与旧数据保留供迁移参考。以下为此前 Edge Switch 阶段的历史说明，不代表当前 FlowKey 主流程。
 
 ---
