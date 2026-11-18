@@ -11,6 +11,8 @@ pub struct Run {
     model: String,
     cwd: Option<String>,
     text: String,
+    #[serde(default)]
+    images: Vec<String>,
     instructions: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,
     #[serde(default)]
@@ -96,7 +98,8 @@ pub async fn flow_run(
     {
         let _guard = state.mutation.lock().await;
         if !valid_id(&run.id)
-            || run.text.trim().is_empty()
+            || (run.text.trim().is_empty() && run.images.is_empty())
+            || run.images.len() > 4
             || run.text.len() > 200000
             || run.model.len() > 200
             || run.instructions.as_ref().is_some_and(|s| s.len() > 100000)
@@ -135,6 +138,10 @@ async fn execute(
     }
     let cwd = fs::canonicalize(cwd).map_err(err)?;
     let (approval_policy, sandbox, sandbox_policy) = run.permission_mode.policies(&cwd);
+    let mut input = vec![json!({"type":"text","text":run.text,"text_elements":[]})];
+    for id in &run.images {
+        input.push(json!({"type":"localImage","path":images::path(state, id)?}));
+    }
     let db = database(state)?;
     let previous: Value = run
         .thread_id
@@ -208,7 +215,7 @@ async fn execute(
                     thread = event["result"]["thread"]["id"].as_str().unwrap_or("").into();
                     if thread.is_empty() { break Err("任务引擎未返回会话标识".into()); }
                     let _ = channel.send(json!({"kind":"thread","id":thread}));
-                    let mut params = json!({"threadId":thread,"input":[{"type":"text","text":run.text,"text_elements":[]}],"approvalPolicy":approval_policy,"sandboxPolicy":sandbox_policy});
+                    let mut params = json!({"threadId":thread,"input":input,"approvalPolicy":approval_policy,"sandboxPolicy":sandbox_policy});
                     if let Some(effort) = run.reasoning_effort { params["effort"] = json!(effort); }
                     if let Err(e) = write(&mut stdin,json!({"id":3,"method":"turn/start","params":params})).await {break Err(e);}
                 }
@@ -329,10 +336,11 @@ mod tests {
             .arg("scripts/verify_chat_fixture.py")
             .arg("--tool")
             .arg("--expect-high-effort")
+            .arg("--expect-image")
             .current_dir(&repo)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::inherit())
             .spawn()
             .unwrap();
         let mut stdout = std::io::BufReader::new(server.stdout.take().unwrap());
@@ -360,12 +368,17 @@ mod tests {
             }
             Ok(())
         });
+        fs::create_dir_all(state.root.join("images")).unwrap();
+        use base64::Engine;
+        let png = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwBfFKEYzuiH8OITBAtzm7PV1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYB+/cA00BishIAAAAASUVORK5CYII=").unwrap();
+        fs::write(state.root.join("images/fixture-image"), png).unwrap();
         let run = Run {
             id: uuid::Uuid::new_v4().to_string(),
             thread_id: None,
             model: "fixture-model".into(),
             cwd: Some(state.root.join("workspace").to_string_lossy().into()),
             text: "Write the test file using exec_command".into(),
+            images: vec!["fixture-image".into()],
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
             permission_mode: PermissionMode::Ask,
@@ -409,6 +422,7 @@ mod tests {
             model: "fixture-model".into(),
             cwd: run.cwd.clone(),
             text: "Continue the previous task".into(),
+            images: vec![],
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
             permission_mode: PermissionMode::Ask,
@@ -445,6 +459,7 @@ mod tests {
                 model: "fixture-model".into(),
                 cwd: run.cwd.clone(),
                 text: "Reply after changing permission mode".into(),
+                images: vec![],
                 instructions: None,
                 reasoning_effort: Some(ReasoningEffort::High),
                 permission_mode,
@@ -468,6 +483,7 @@ mod tests {
             model: "fixture-model".into(),
             cwd: run.cwd.clone(),
             text: "Cancel before generation".into(),
+            images: vec![],
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
             permission_mode: PermissionMode::Ask,

@@ -3,6 +3,7 @@ export type PermissionMode = "ask" | "auto" | "full";
 export interface Message {
   role: "user" | "assistant";
   content: string;
+  images?: string[];
   status?: string;
   tools?: string[];
   diff?: string;

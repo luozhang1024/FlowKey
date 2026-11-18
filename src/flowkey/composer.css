@@ -103,21 +103,6 @@
   max-height: min(360px, 50vh);
   overflow: auto;
 }
-.fk-tools-menu {
-  left: 4px;
-  width: 260px;
-  display: grid;
-  gap: 3px;
-}
-.fk-tools-menu button {
-  display: flex;
-  justify-content: space-between;
-  gap: 15px;
-  text-align: left;
-  padding: 11px 8px;
-  border-radius: 8px;
-  font-size: 12px;
-}
 .fk-tools-menu button > span {
   color: var(--muted);
   font-size: 10px;
@@ -340,4 +325,29 @@
   .fk-chat-title {
     max-width: 180px;
   }
+}
+
+.fk-image-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px;
+}
+.fk-image-attachments > div {
+  position: relative;
+}
+.fk-attached-image {
+  max-width: 240px;
+  max-height: 180px;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.fk-image-attachments .fk-attached-image {
+  width: 90px;
+  height: 70px;
+}
+.fk-image-attachments button {
+  position: absolute;
+  right: 0;
+  top: 0;
 }

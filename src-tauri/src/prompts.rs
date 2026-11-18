@@ -231,6 +231,8 @@ async fn target(
 }
 
 #[tauri::command]
+// Preserve the legacy IPC/adapter signature during the FlowKey migration.
+#[allow(clippy::too_many_arguments)]
 pub async fn prompt_library(
     state: tauri::State<'_, State>,
     profile_id: String,

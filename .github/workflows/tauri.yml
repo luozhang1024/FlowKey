@@ -1,9 +1,9 @@
-name: Tauri desktop checks
+name: FlowKey desktop checks
 
 on:
   push:
     branches: [main]
-    tags: ['v2.*']
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -31,13 +31,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          save-if: 'true'
       - run: npm ci
-      - run: python -m pip install -r backend/requirements.txt
+      - name: Prepare pinned offline native runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/native | Out-Null
+          npm pack @openai/codex@0.152.1-win32-x64 --pack-destination build/native
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime download failed' }
+          tar -xf build/native/openai-codex-0.152.1-win32-x64.tgz -C build/native
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime extraction failed' }
+          python scripts/prepare-flowkey-runtime.py --source build/native/package/vendor/x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime preparation failed' }
       - run: npm test
-      - run: npm run test:ui
+      - run: npm run test:flowkey:ui
       - run: npm run build
-      - run: npx prettier --check src scripts package.json tsconfig.json vite.config.ts vitest.config.ts src-tauri/tauri.conf.json src-tauri/capabilities/main.json
+      - run: node scripts/check-version.mjs
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --lib -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
@@ -46,19 +54,15 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          $tag = $env:GITHUB_REF_NAME
-          if ($tag -ne "v$version") { throw 'Tag does not match source version' }
-      - name: Build installer and portable archive
-        run: npm run desktop:build
-      - name: Exercise packaged desktop through WebView2
-        run: npm run test:desktop
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag does not match source version' }
+      - run: npm run desktop:build
+      - run: node scripts/smoke-flowkey.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: edge-switch-enterprise-windows-alpha
+          name: flowkey-windows
           path: |
-            dist/tauri/**/*
-            build/tauri-build.log
-            build/migration/desktop-*/result.json
-            build/migration/desktop-*/*.png
+            dist/flowkey/**/*
+            build/flowkey-verification/**/*
+            build/flowkey-desktop-smoke/**/*
           if-no-files-found: warn

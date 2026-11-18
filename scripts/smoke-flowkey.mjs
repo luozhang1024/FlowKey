@@ -127,6 +127,28 @@ path.write_text(json.dumps({'sealed':protect('loopback-fixture-token'),'models':
       `http://127.0.0.1:${fixturePort}/v1`,
     ),
   );
+  await page.getByLabel("输入消息").evaluate((input) => {
+    const png = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6n3sAAAAASUVORK5CYII=",
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File([png], "native-paste.png", { type: "image/png" }),
+    );
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(page.getByRole("img", { name: "图片附件" })).toBeVisible();
+  await page.getByRole("button", { name: "移除图片" }).click();
+  await expect(page.getByRole("img", { name: "图片附件" })).toHaveCount(0);
   await page
     .getByLabel("输入消息")
     .fill("Say hello from FlowKey native smoke test.");
@@ -150,6 +172,7 @@ path.write_text(json.dumps({'sealed':protect('loopback-fixture-token'),'models':
         node_required: false,
         native_chat: true,
         native_usage: true,
+        native_image_paste_preview_remove: true,
       },
       null,
       2,

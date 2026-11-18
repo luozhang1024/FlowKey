@@ -120,6 +120,8 @@ fn cli_error(value: &Value) -> Option<String> {
     })
 }
 
+// Preserve the legacy IPC/adapter signature during the FlowKey migration.
+#[allow(clippy::too_many_arguments)]
 async fn cli(
     tool: &str,
     project: &str,
@@ -277,6 +279,8 @@ async fn deepseek(
 }
 
 #[tauri::command]
+// Preserve the legacy IPC/adapter signature during the FlowKey migration.
+#[allow(clippy::too_many_arguments)]
 pub async fn chat_turn(
     state: tauri::State<'_, State>,
     run_id: String,

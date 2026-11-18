@@ -1,6 +1,6 @@
 [package]
 name = "flowkey"
-version = "3.0.0-alpha.1"
+version = "1.0.0"
 description = "FlowKey AI desktop assistant"
 edition = "2021"
 license-file = "../LICENSE"

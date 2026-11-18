@@ -3,8 +3,10 @@ name: Platform account and payment checks
 on:
   push:
     branches: [main]
+    paths: ["backend/**", "src/admin/**", "src/frontend/**", "scripts/verify-platform.mjs", ".github/workflows/platform.yml"]
   pull_request:
     branches: [main]
+    paths: ["backend/**", "src/admin/**", "src/frontend/**", "scripts/verify-platform.mjs", ".github/workflows/platform.yml"]
   workflow_dispatch:
 
 permissions:

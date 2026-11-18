@@ -17,12 +17,14 @@ const permissions: [PermissionMode, string, string][] = [
 export function ChatComposer(props: {
   draft: string;
   busy: boolean;
+  locked: boolean;
   model: string;
   models: string[];
   effort: ReasoningEffort;
   permission: PermissionMode;
   onPermission: (value: PermissionMode) => void;
-  instruction: boolean;
+  hasImages: boolean;
+  onPaste: React.ClipboardEventHandler<HTMLTextAreaElement>;
   children?: ReactNode;
   onDraft: (value: string) => void;
   onModel: (value: string) => void;
@@ -30,16 +32,11 @@ export function ChatComposer(props: {
   onSend: () => void;
   onStop: () => void;
   onAttach: () => void;
-  onPrompts: () => void;
-  onSkills: () => void;
-  onRemoveInstruction: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const slider = useRef<HTMLInputElement>(null);
-  const [menu, setMenu] = useState<
-    "tools" | "model" | "models" | "permissions" | ""
-  >("");
+  const [menu, setMenu] = useState<"model" | "models" | "permissions" | "">("");
   useEffect(() => {
     const area = input.current!;
     area.style.height = "0px";
@@ -83,6 +80,7 @@ export function ChatComposer(props: {
         placeholder="和 FlowKey 一起工作"
         rows={1}
         value={props.draft}
+        onPaste={props.onPaste}
         onChange={(e) => props.onDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -90,36 +88,22 @@ export function ChatComposer(props: {
             props.onSend();
           }
         }}
-        disabled={props.busy}
+        disabled={props.busy || props.locked}
       />
-      {props.instruction && (
-        <div className="fk-active-instruction">
-          已应用提示词
-          <button
-            aria-label="移除提示词"
-            disabled={props.busy}
-            onClick={props.onRemoveInstruction}
-          >
-            ×
-          </button>
-        </div>
-      )}
       <div className="fk-composer-tools">
         <div className="fk-composer-left">
           <button
             className="fk-composer-plus"
-            aria-label="添加内容"
-            aria-expanded={menu === "tools"}
-            aria-controls="fk-composer-tools-menu"
-            title="附件、提示词与 Skills"
-            disabled={props.busy}
-            onClick={() => setMenu((v) => (v === "tools" ? "" : "tools"))}
+            aria-label="添加文件"
+            title="添加文本文件或图片"
+            disabled={props.busy || props.locked}
+            onClick={props.onAttach}
           >
             <span aria-hidden="true">+</span>
           </button>
           <button
             className={`fk-permission-badge ${props.permission === "full" ? "is-full" : ""}`}
-            disabled={props.busy}
+            disabled={props.busy || props.locked}
             aria-expanded={menu === "permissions"}
             aria-controls="fk-permission-panel"
             onClick={() =>
@@ -149,7 +133,7 @@ export function ChatComposer(props: {
             aria-controls="fk-composer-model-panel"
             aria-keyshortcuts="Control+Shift+M"
             title="选择模型与推理强度 · Ctrl+Shift+M"
-            disabled={props.busy}
+            disabled={props.busy || props.locked}
             onClick={() => setMenu((v) => (v === "model" ? "" : "model"))}
           >
             <span>{props.model || "选择模型"}</span>
@@ -161,7 +145,11 @@ export function ChatComposer(props: {
           <button
             className="fk-send"
             aria-label={props.busy ? "停止任务" : "发送消息"}
-            disabled={!props.busy && (!props.draft.trim() || !props.model)}
+            disabled={
+              props.locked ||
+              (!props.busy &&
+                ((!props.draft.trim() && !props.hasImages) || !props.model))
+            }
             onClick={props.busy ? props.onStop : props.onSend}
           >
             <svg
@@ -180,22 +168,6 @@ export function ChatComposer(props: {
           </button>
         </div>
       </div>
-      {menu === "tools" && (
-        <div
-          className="fk-composer-popover fk-tools-menu"
-          id="fk-composer-tools-menu"
-        >
-          <button onClick={() => choose(props.onAttach)}>
-            添加文本文件<span>文本 / 代码</span>
-          </button>
-          <button onClick={() => choose(props.onPrompts)}>
-            选择提示词<span>常用工作指令</span>
-          </button>
-          <button onClick={() => choose(props.onSkills)}>
-            管理 Skills<span>扩展工作能力</span>
-          </button>
-        </div>
-      )}
       {menu === "permissions" && (
         <div
           className="fk-composer-popover fk-permission-panel"

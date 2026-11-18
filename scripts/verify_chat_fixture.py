@@ -19,6 +19,8 @@ if __name__=='__main__':
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         if '--expect-high-effort' in sys.argv:
             module.ToolFixture.expected_effort = 'high'
+        if '--expect-image' in sys.argv:
+            module.ToolFixture.expect_image = True
         server=ThreadingHTTPServer(('127.0.0.1',0),module.ToolFixture)
         threading.Thread(target=server.serve_forever,daemon=True).start()
     else:

@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class ToolFixture(BaseHTTPRequestHandler):
     turn = 0
     expected_effort = None
+    expect_image = False
     def log_message(self,*args):pass
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -20,6 +21,10 @@ class ToolFixture(BaseHTTPRequestHandler):
             assert body.get('reasoning', {}).get('effort') == self.expected_effort
         assert self.headers['Authorization']=='Bearer loopback-fixture-token'
         first=ToolFixture.turn==0
+        if first and self.expect_image:
+            images = [part for item in body.get('input', []) if isinstance(item, dict) for part in item.get('content', []) if isinstance(part, dict) and part.get('type') == 'input_image']
+            assert any(part.get('image_url', '').startswith('data:image/') for part in images), 'Missing native image input: ' + str([item for item in body.get('input', []) if item.get('role') == 'user'])[-3000:]
+
         ToolFixture.turn+=1
         item=({'id':'fc_proof','type':'function_call','call_id':'call_proof','name':'exec_command',
                'arguments':json.dumps({'cmd':"Set-Content -LiteralPath flowkey-proof.txt -Value 'FlowKey fixture'",'sandbox_permissions':'require_escalated','justification':'Write the user-requested test file in the selected folder.'})}

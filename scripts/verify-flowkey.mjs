@@ -23,7 +23,7 @@ await context.addInitScript(() => {
     models: ["gpt-6.1-sol", "gpt-5.4"],
     conversations: [],
     prompts: [],
-    version: "3.0.0-alpha.1",
+    version: "1.0.0",
     runtimeVersion: "0.152.1",
   };
   const channel = (c, event) => {
@@ -98,6 +98,21 @@ await context.addInitScript(() => {
           },
         ];
       if (command === "flow_skills") return [];
+      if (command === "flow_image_paste") return "fixture-image";
+      if (command === "flow_image_read")
+        return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6n3sAAAAASUVORK5CYII=";
+      if (command === "flow_check_update") {
+        if (sessionStorage.getItem("update-offline"))
+          throw "无法连接更新服务，请检查网络后重试";
+        return { available: true, version: "1.1.0", notes: "测试更新说明" };
+      }
+      if (
+        command === "flow_open_release" ||
+        command === "flow_open_latest_release"
+      ) {
+        window.__flowkeyUpdateOpened = command;
+        return;
+      }
       if (command === "plugin:dialog|open") return null;
       if (command === "plugin:dialog|message")
         return sessionStorage.getItem("decline-permission") ? "Cancel" : "Ok";
@@ -144,11 +159,60 @@ try {
   await expect(page.locator(".fk-welcome-copy")).toHaveCSS("opacity", "1");
   await expect(page.locator(".fk-suggestions")).toHaveCSS("opacity", "1");
   await page.screenshot({ path: `${output}/home.png` });
-  await page.getByRole("button", { name: "添加内容", exact: true }).click();
+  await page.getByRole("button", { name: "添加文件", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: /添加文本文件/ }),
-  ).toBeVisible();
-  await page.keyboard.press("Escape");
+    page.getByRole("button", { name: "选择提示词", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "管理 Skills", exact: true }),
+  ).toHaveCount(0);
+  await page.getByLabel("输入消息").evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File([new Uint8Array([137, 80, 78, 71])], "paste.png", {
+        type: "image/png",
+      }),
+    );
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(page.getByRole("img", { name: "图片附件" })).toBeVisible();
+  await page.getByRole("button", { name: "移除图片" }).click();
+  await expect(page.getByRole("img", { name: "图片附件" })).toHaveCount(0);
+  await page.getByLabel("输入消息").evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File([new Uint8Array([137, 80, 78, 71])], "paste.png", {
+        type: "image/png",
+      }),
+    );
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(
+    page.getByRole("button", { name: "发送消息", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  expect(await page.evaluate(() => window.__flowkeyLastRun.images)).toEqual([
+    "fixture-image",
+  ]);
+  await page.reload();
+  await page
+    .getByRole("button", { name: "请查看这些图片。", exact: true })
+    .click();
+  await expect(page.getByRole("img", { name: "图片附件" })).toBeVisible();
+  await page.getByRole("button", { name: /新建对话/ }).click();
   await page.keyboard.press("Control+Shift+M");
   await page.getByRole("button", { name: "选择模型", exact: true }).click();
   await page.getByRole("button", { name: "gpt-5.4", exact: true }).click();
@@ -227,6 +291,17 @@ try {
   await page.getByRole("button", { name: "Skill 市场", exact: true }).click();
   await expect(page.getByRole("button", { name: "导入 ZIP" })).toBeVisible();
   await page.getByRole("button", { name: "通用与关于", exact: true }).click();
+  await page.getByRole("button", { name: "检查更新", exact: true }).click();
+  await expect(page.getByText("FlowKey 1.1.0", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "下载更新", exact: true }).click();
+  expect(await page.evaluate(() => window.__flowkeyUpdateOpened)).toBe(
+    "flow_open_release",
+  );
+  await page.evaluate(() => sessionStorage.setItem("update-offline", "1"));
+  await page.getByRole("button", { name: "检查更新", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "无法连接更新服务",
+  );
   await page.getByLabel("外观", { exact: true }).selectOption("dark");
   await page.screenshot({ path: `${output}/dark-settings.png` });
   await page.getByRole("button", { name: "关闭设置" }).click();

@@ -154,6 +154,26 @@ function Icon({ name }: { name: string }) {
   );
 }
 
+function AttachedImage({ id }: { id: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let alive = true;
+    void invoke<string>("flow_image_read", { id })
+      .then((value) => {
+        if (alive) setUrl(value);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+  return url ? (
+    <img className="fk-attached-image" src={url} alt="图片附件" />
+  ) : (
+    <span>图片附件</span>
+  );
+}
+
 function RichText({ text }: { text: string }) {
   return (
     <>
@@ -254,8 +274,18 @@ export function FlowKey() {
     [notice, setNotice] = useState("");
   const [settings, setSettings] = useState(""),
     [sidebar, setSidebar] = useState(true),
-    [promptMenu, setPromptMenu] = useState(false),
-    [instruction, setInstruction] = useState("");
+    [instruction, setInstruction] = useState(
+      () => localStorage.getItem("flowkey-instruction") || "",
+    );
+  const [images, setImages] = useState<string[]>([]);
+  const [release, setRelease] = useState<{
+    available: boolean;
+    version: string;
+    notes: string;
+  } | null>(null);
+  useEffect(() => {
+    localStorage.setItem("flowkey-instruction", instruction);
+  }, [instruction]);
   const [approval, setApproval] = useState<FlowEvent | null>(null),
     [card, setCard] = useState(""),
     [activating, setActivating] = useState(false);
@@ -320,7 +350,6 @@ export function FlowKey() {
       }
       if (event.key === "Escape") {
         setSettings("");
-        setPromptMenu(false);
       }
     };
     window.addEventListener("keydown", keydown);
@@ -401,7 +430,7 @@ export function FlowKey() {
     setError("");
     setStatus("");
     setCwd("");
-    setInstruction("");
+    setImages([]);
   }
   async function chooseFolder() {
     const result = await open({
@@ -419,8 +448,8 @@ export function FlowKey() {
     }
   }
   async function send() {
-    if (busy || !draft.trim() || !model) return;
-    const text = draft.trim();
+    if (busy || working || (!draft.trim() && !images.length) || !model) return;
+    const text = draft.trim() || "请查看这些图片。";
     let c: Conversation = current
       ? { ...current, messages: [...current.messages] }
       : {
@@ -439,7 +468,7 @@ export function FlowKey() {
       updated: Date.now(),
       messages: [
         ...c.messages,
-        { role: "user", content: text },
+        { role: "user", content: text, images },
         { role: "assistant", content: "", status: "running", tools: [] },
       ],
     };
@@ -448,6 +477,7 @@ export function FlowKey() {
     setBusy(true);
     setDraft("");
     setError("");
+    setImages([]);
     setStatus("正在连接…");
     const id = uid();
     const mutate = (fn: (c: Conversation, m: Message) => void) => {
@@ -491,6 +521,7 @@ export function FlowKey() {
             model,
             cwd: c.cwd || null,
             text,
+            images,
             instructions: c.instructions || null,
             reasoningEffort: effort,
             permissionMode: permission,
@@ -569,8 +600,13 @@ export function FlowKey() {
       multiple: false,
       filters: [
         {
-          name: "文本文件",
+          name: "文本文件与图片",
           extensions: [
+            "png",
+            "jpg",
+            "jpeg",
+            "webp",
+            "gif",
             "txt",
             "md",
             "json",
@@ -591,6 +627,12 @@ export function FlowKey() {
       ],
     });
     if (typeof path === "string") {
+      if (/\.(png|jpe?g|webp|gif)$/i.test(path)) {
+        if (images.length >= 4) throw new Error("每次最多添加 4 张图片");
+        const id = await invoke<string>("flow_image_import", { path });
+        setImages((v) => [...v, id]);
+        return;
+      }
       const text = await invoke<string>("flow_attachment", { path });
       setDraft((v) => v + `\n\n文件：${path}\n\`\`\`\n${text}\n\`\`\`\n`);
     }
@@ -910,6 +952,9 @@ export function FlowKey() {
                         )}
                       </div>
                       <div className="fk-message-body">
+                        {m.images?.map((id) => (
+                          <AttachedImage key={id} id={id} />
+                        ))}
                         {m.content ? (
                           <RichText text={m.content} />
                         ) : m.status === "running" ? (
@@ -1006,6 +1051,7 @@ export function FlowKey() {
               <ChatComposer
                 draft={draft}
                 busy={busy}
+                locked={working}
                 model={model}
                 models={snapshot?.models || []}
                 effort={effort}
@@ -1013,7 +1059,36 @@ export function FlowKey() {
                 onPermission={(value) =>
                   void action(() => changePermission(value))
                 }
-                instruction={!!instruction}
+                hasImages={!!images.length}
+                onPaste={(event) => {
+                  const files = Array.from(event.clipboardData.items)
+                    .filter((item) => item.type.startsWith("image/"))
+                    .map((item) => item.getAsFile())
+                    .filter((file): file is File => !!file);
+                  if (!files.length) return;
+                  event.preventDefault();
+                  void action(async () => {
+                    if (images.length + files.length > 4)
+                      throw new Error("每次最多添加 4 张图片");
+                    const ids: string[] = [];
+                    for (const file of files) {
+                      if (file.size > 10 * 1024 * 1024)
+                        throw new Error("单张图片不能超过 10 MiB");
+                      const data = await new Promise<string>(
+                        (resolve, reject) => {
+                          const reader = new FileReader();
+                          reader.onload = () => resolve(String(reader.result));
+                          reader.onerror = reject;
+                          reader.readAsDataURL(file);
+                        },
+                      );
+                      ids.push(
+                        await invoke<string>("flow_image_paste", { data }),
+                      );
+                    }
+                    setImages((v) => [...v, ...ids]);
+                  });
+                }}
                 onDraft={setDraft}
                 onModel={setModel}
                 onEffort={setEffort}
@@ -1024,33 +1099,23 @@ export function FlowKey() {
                   }).catch((e) => setError(String(e)))
                 }
                 onAttach={() => void action(attach)}
-                onPrompts={() => setPromptMenu((v) => !v)}
-                onSkills={() => setSettings("Skill 市场")}
-                onRemoveInstruction={() => setInstruction("")}
               >
-                {promptMenu && (
-                  <div className="fk-prompt-popover">
-                    <strong>选择提示词</strong>
-                    {prompts.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => {
-                          setInstruction(p.content);
-                          setPromptMenu(false);
-                          setDraft((v) => v || p.content);
-                        }}
-                      >
-                        {p.title}
-                      </button>
+                {!!images.length && (
+                  <div className="fk-image-attachments">
+                    {images.map((id) => (
+                      <div key={id}>
+                        <AttachedImage id={id} />
+                        <button
+                          aria-label="移除图片"
+                          disabled={busy || working}
+                          onClick={() =>
+                            setImages((v) => v.filter((item) => item !== id))
+                          }
+                        >
+                          ×
+                        </button>
+                      </div>
                     ))}
-                    <button
-                      onClick={() => {
-                        setSettings("提示词管理");
-                        setPromptMenu(false);
-                      }}
-                    >
-                      管理提示词 →
-                    </button>
                   </div>
                 )}
               </ChatComposer>
@@ -1180,7 +1245,14 @@ export function FlowKey() {
               {settings === "提示词管理" && (
                 <>
                   <div className="fk-settings-toolbar">
-                    <p className="fk-note">保存常用指令，让每次工作更顺手。</p>
+                    <p className="fk-note">
+                      保存常用指令，让每次工作更顺手。
+                      {instruction && (
+                        <button onClick={() => setInstruction("")}>
+                          停用当前提示词
+                        </button>
+                      )}
+                    </p>
                     <button
                       className="fk-primary"
                       onClick={() =>
@@ -1291,6 +1363,15 @@ export function FlowKey() {
                       <strong>{p.title}</strong>
                       <p>{p.content.slice(0, 160)}</p>
                       <div>
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            setInstruction(p.content);
+                            setNotice("已应用提示词，将用于新建对话");
+                          }}
+                        >
+                          应用到新对话
+                        </button>
                         <button onClick={() => setPromptEdit(p)}>编辑</button>
                         <button
                           onClick={() =>
@@ -1431,6 +1512,64 @@ export function FlowKey() {
                       {snapshot?.runtimeVersion}
                     </small>
                   </div>
+                  <div className="fk-setting-row">
+                    <span>
+                      软件更新
+                      <span className="fk-note">
+                        检查 GitHub 上的最新正式版（私有仓库请登录发布页查看）
+                      </span>
+                    </span>
+                    <button
+                      disabled={working}
+                      onClick={() =>
+                        void action(async () => {
+                          setRelease(null);
+                          const result = await invoke<{
+                            available: boolean;
+                            version: string;
+                            notes: string;
+                          }>("flow_check_update");
+                          setRelease(result);
+                          setNotice(
+                            result.available
+                              ? `发现新版本 ${result.version}`
+                              : "当前已是最新正式版",
+                          );
+                        })
+                      }
+                    >
+                      {working ? "检查中…" : "检查更新"}
+                    </button>
+                  </div>
+                  <button
+                    onClick={() =>
+                      void action(async () => {
+                        await invoke("flow_open_latest_release");
+                      })
+                    }
+                  >
+                    打开 GitHub 发布页
+                  </button>
+                  {release?.available && (
+                    <div className="fk-library-card">
+                      <strong>FlowKey {release.version}</strong>
+                      <p>{release.notes}</p>
+                      <button
+                        onClick={() =>
+                          void action(async () => {
+                            await invoke("flow_open_release", {
+                              version: release.version,
+                            });
+                          })
+                        }
+                      >
+                        下载更新
+                      </button>
+                      <p className="fk-note">
+                        下载后运行安装包完成更新，本机聊天记录保留。
+                      </p>
+                    </div>
+                  )}
                   <label className="fk-setting-row">
                     外观
                     <select

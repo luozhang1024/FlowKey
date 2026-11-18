@@ -116,23 +116,21 @@ export function GatewayAdmin({
         </p>
       )}
       <div className="ad-toolbar">
-          <input
-            aria-label="搜索模型或用户"
-            placeholder="搜索模型或用户邮箱"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <div className="ad-toolbar-actions">
-            <button disabled={busy} onClick={() => void run(refresh)}>
-              刷新
-            </button>
-            {section === "models" && (
-              <button onClick={() => setEditing(empty())}>
-                ＋ 添加模型 API
-              </button>
-            )}
-          </div>
+        <input
+          aria-label="搜索模型或用户"
+          placeholder="搜索模型或用户邮箱"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="ad-toolbar-actions">
+          <button disabled={busy} onClick={() => void run(refresh)}>
+            刷新
+          </button>
+          {section === "models" && (
+            <button onClick={() => setEditing(empty())}>＋ 添加模型 API</button>
+          )}
         </div>
+      </div>
       {section === "models" && (
         <>
           <p className="gateway-admin-note">

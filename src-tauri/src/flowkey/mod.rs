@@ -1,7 +1,9 @@
 //! FlowKey runs independently of the legacy account, SSH and billing application.
+mod images;
 mod runtime;
 mod sessions;
 mod skills;
+mod updates;
 
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -325,6 +327,12 @@ pub fn run() {
             flow_delete,
             flow_usage,
             flow_attachment,
+            images::flow_image_import,
+            images::flow_image_paste,
+            images::flow_image_read,
+            updates::flow_check_update,
+            updates::flow_open_release,
+            updates::flow_open_latest_release,
             flow_prompt_file,
             runtime::flow_initialize,
             sessions::flow_run,
