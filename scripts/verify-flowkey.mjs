@@ -244,7 +244,7 @@ try {
   await page.keyboard.press("Control+Shift+M");
   await page.screenshot({ path: `${output}/dark-reasoning-slider.png` });
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "帮我批准", exact: true }).click();
+  await page.getByRole("button", { name: "请求批准", exact: true }).click();
   await page.screenshot({ path: `${output}/dark-permission-modes.png` });
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 680, height: 680 });
