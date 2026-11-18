@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "flowkey-store",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-08-06",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "flowkey-store",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "vars": {
+    "SHOP_NAME": "FlowKey 卡密商店",
+    "PAYMENTS_MODE": "test",
+  },
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "observability": { "enabled": false },
+}

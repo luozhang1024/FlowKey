@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FlowKey 店铺管理</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/admin.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"
+        ><span class="logo">F.</span>FlowKey <small>店铺管理</small></a
+      ><button id="logout" class="quiet" hidden>退出管理</button>
+    </header>
+    <main>
+      <div class="section-title">
+        <div>
+          <span class="eyebrow">YOUR STORE, YOUR INVENTORY</span>
+          <h1 class="admin-title">上架卡密，就这么简单。</h1>
+        </div>
+        <a href="/">查看店铺 ↗</a>
+      </div>
+      <div id="mode" class="notice"></div>
+      <div id="alert" role="alert" hidden></div>
+      <section id="login" class="panel login">
+        <h2>管理员登录</h2>
+        <form id="login-form">
+          <label
+            >管理密码<input
+              type="password"
+              name="password"
+              required
+              autocomplete="current-password" /></label
+          ><button class="primary">登录管理</button>
+        </form>
+      </section>
+      <div id="workspace" hidden>
+        <div class="admin-grid">
+          <section class="panel">
+            <h2 id="editor-title">新建商品</h2>
+            <form id="product-form">
+              <input type="hidden" name="id" /><label
+                >商品名称<input
+                  name="name"
+                  required
+                  maxlength="100"
+                  placeholder="例如：FlowKey 入门卡" /></label
+              ><label
+                >售价（元）<input
+                  name="price"
+                  type="text"
+                  inputmode="decimal"
+                  required
+                  placeholder="例如：29.90" /></label
+              ><label
+                >商品说明<textarea
+                  name="description"
+                  rows="4"
+                  maxlength="2000"
+                  placeholder="说明卡密额度、有效期及售后方式"
+                ></textarea></label
+              ><label class="checkbox"
+                ><input type="checkbox" name="active" />保存后上架</label
+              >
+              <div class="actions">
+                <button class="primary">保存商品</button
+                ><button id="reset-product" type="button" class="quiet">
+                  新建另一商品
+                </button>
+              </div>
+            </form>
+          </section>
+          <section class="panel">
+            <h2>导入库存卡密</h2>
+            <p class="muted">
+              先选择商品，再粘贴完整 FlowKey 卡密。每行一张，每批最多 100
+              张；重复卡密会整批拒绝。
+            </p>
+            <form id="import-form">
+              <label>对应商品<select name="productId" required></select></label
+              ><label
+                >卡密列表<textarea
+                  name="cards"
+                  rows="7"
+                  required
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="augenstern-…"
+                ></textarea></label
+              ><button class="primary">加密保存到库存</button>
+            </form>
+            <p class="muted">
+              导入成功后输入框会清空。库存列表不展示明文卡密。
+            </p>
+          </section>
+        </div>
+        <section class="panel">
+          <div class="section-title">
+            <h2>商品与库存</h2>
+            <button id="refresh" class="quiet">刷新</button>
+          </div>
+          <div id="inventory"></div>
+        </section>
+        <section class="panel">
+          <h2>最近 100 笔订单</h2>
+          <p class="muted">测试支付不会产生真实收款，不要据此核算营业收入。</p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>订单 / 商品</th>
+                  <th>金额</th>
+                  <th>状态</th>
+                  <th>创建时间</th>
+                </tr>
+              </thead>
+              <tbody id="orders"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer>
+      独立部署于 Cloudflare Workers + D1 · <a href="/">返回店铺</a>
+    </footer>
+  </body>
+</html>

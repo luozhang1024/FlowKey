@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FlowKey 卡密商店</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/shop.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"
+        ><span class="logo">F.</span>FlowKey <small>STORE</small></a
+      ><button id="lookup-open" class="quiet">查询订单 / 再次取卡</button>
+    </header>
+    <main>
+      <section class="hero">
+        <span class="eyebrow">YOUR NEXT FLOW STARTS HERE</span>
+        <h1>选一张卡密，<br /><em>开启你的心流。</em></h1>
+        <p>
+          购买后领取卡密，回到 FlowKey 客户端粘贴激活。<br />无需注册店铺账号。
+        </p>
+        <div id="mode" class="notice">正在加载商店…</div>
+      </section>
+      <div id="alert" role="alert" hidden></div>
+      <section>
+        <div class="section-title">
+          <h2>选择适合你的卡密</h2>
+          <span>一次购买 · 一张卡密</span>
+        </div>
+        <div id="products" class="products">
+          <p class="empty">正在读取商品…</p>
+        </div>
+      </section>
+      <section class="how">
+        <div>
+          <b>01 / 选择商品</b>
+          <p>查看价格与说明，确认后创建订单。</p>
+        </div>
+        <div>
+          <b>02 / 完成付款</b>
+          <p>以订单页面显示的收款方式为准。</p>
+        </div>
+        <div>
+          <b>03 / 领取卡密</b>
+          <p>妥善保存卡密，在 FlowKey 中激活使用。</p>
+        </div>
+      </section>
+      <section id="lookup" class="panel" hidden>
+        <h2>查询订单</h2>
+        <p class="muted">
+          输入下单时保存的订单号与取卡凭证。凭证是取卡钥匙，请勿发给他人。
+        </p>
+        <form id="lookup-form">
+          <label>订单号<input name="id" required autocomplete="off" /></label
+          ><label
+            >取卡凭证<input
+              name="token"
+              required
+              type="password"
+              autocomplete="off" /></label
+          ><button class="primary">查询并取卡</button>
+        </form>
+      </section>
+      <section id="order" class="panel order" hidden>
+        <div class="section-title">
+          <h2>你的订单</h2>
+          <button id="refresh-order" class="quiet">刷新状态</button>
+        </div>
+        <div id="order-content"></div>
+        <div id="recovery" class="recovery">
+          <h3>请保存取卡凭证</h3>
+          <p class="muted">
+            本页面刷新后可恢复；更换浏览器时，凭以下两项再次取卡。丢失后无法自行找回。
+          </p>
+          <label>订单号<input id="recovery-id" readonly /></label
+          ><label
+            >取卡凭证<input id="recovery-token" readonly type="password"
+          /></label>
+          <div class="actions">
+            <button id="copy-recovery">复制订单及凭证</button
+            ><button id="show-token" class="quiet">显示凭证</button>
+          </div>
+        </div>
+        <div id="card-area" hidden>
+          <h3>付款完成，卡密已发放</h3>
+          <textarea
+            id="delivered-card"
+            readonly
+            rows="3"
+            aria-label="已发放的卡密"
+          ></textarea>
+          <div class="actions">
+            <button id="copy-card" class="primary">复制卡密</button>
+          </div>
+          <p class="muted">
+            打开 FlowKey，在卡密页面粘贴激活。同一订单再次查询会返回同一张卡密。
+          </p>
+        </div>
+        <button id="test-pay" class="primary" hidden>
+          模拟付款并领取测试卡密
+        </button>
+        <p id="order-note" class="muted"></p>
+      </section>
+    </main>
+    <footer>
+      FlowKey Store · 卡密请妥善保管 · <a href="/admin.html">店铺管理</a>
+    </footer>
+  </body>
+</html>

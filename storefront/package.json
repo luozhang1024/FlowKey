@@ -1,0 +1,19 @@
+{
+  "name": "flowkey-storefront",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test tests/store.test.mjs",
+    "test:ui": "node tests/browser.mjs",
+    "db:local": "wrangler d1 migrations apply flowkey-store --local",
+    "db:remote": "wrangler d1 migrations apply flowkey-store --remote",
+    "deploy": "wrangler deploy",
+    "setup:local": "node scripts/init-local.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "miniflare": "^5.20261117.0-beta",
+    "wrangler": "^4.0.0"
+  }
+}
