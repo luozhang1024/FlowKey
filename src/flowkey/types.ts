@@ -1,4 +1,5 @@
-export type ReasoningEffort = "low" | "medium" | "high";
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
+export type PermissionMode = "ask" | "auto" | "full";
 export interface Message {
   role: "user" | "assistant";
   content: string;

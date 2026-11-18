@@ -9,6 +9,7 @@ import type {
   Message,
   Prompt,
   ReasoningEffort,
+  PermissionMode,
   Skill,
   Snapshot,
   Usage,
@@ -225,8 +226,25 @@ export function FlowKey() {
     [query, setQuery] = useState("");
   const [effort, setEffort] = useState<ReasoningEffort>(() => {
     const saved = localStorage.getItem("flowkey-reasoning-effort");
-    return saved === "low" || saved === "high" ? saved : "medium";
+    return saved === "minimal" ||
+      saved === "low" ||
+      saved === "high" ||
+      saved === "xhigh"
+      ? saved
+      : "medium";
   });
+  const [permission, setPermission] = useState<PermissionMode>("ask");
+  async function changePermission(value: PermissionMode) {
+    if (
+      value === "full" &&
+      !(await confirm(
+        "完全访问允许 FlowKey 访问互联网、修改工作文件夹外的文件并执行命令，且不再逐次请求批准。仅对本次应用运行有效。是否开启？",
+        { title: "开启完全访问权限", kind: "warning" },
+      ))
+    )
+      return;
+    setPermission(value);
+  }
   useEffect(() => {
     localStorage.setItem("flowkey-reasoning-effort", effort);
   }, [effort]);
@@ -475,6 +493,7 @@ export function FlowKey() {
             text,
             instructions: c.instructions || null,
             reasoningEffort: effort,
+            permissionMode: permission,
           },
           onEvent,
         },
@@ -990,6 +1009,10 @@ export function FlowKey() {
                 model={model}
                 models={snapshot?.models || []}
                 effort={effort}
+                permission={permission}
+                onPermission={(value) =>
+                  void action(() => changePermission(value))
+                }
                 instruction={!!instruction}
                 onDraft={setDraft}
                 onModel={setModel}

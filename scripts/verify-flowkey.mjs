@@ -99,7 +99,8 @@ await context.addInitScript(() => {
         ];
       if (command === "flow_skills") return [];
       if (command === "plugin:dialog|open") return null;
-      if (command === "plugin:dialog|message") return true;
+      if (command === "plugin:dialog|message")
+        return sessionStorage.getItem("decline-permission") ? "Cancel" : "Ok";
       return null;
     },
   };
@@ -149,15 +150,39 @@ try {
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+Shift+M");
-  await page.getByLabel("选择模型", { exact: true }).selectOption("gpt-5.4");
-  await page.getByLabel("推理强度", { exact: true }).selectOption("high");
-  await page.getByRole("button", { name: "完成", exact: true }).click();
+  await page.getByRole("button", { name: "选择模型", exact: true }).click();
+  await page.getByRole("button", { name: "gpt-5.4", exact: true }).click();
+  await page.getByRole("slider", { name: "推理强度" }).fill("3");
+  await expect(page.getByRole("slider", { name: "推理强度" })).toHaveAttribute(
+    "aria-valuetext",
+    "高",
+  );
+  await page.screenshot({ path: `${output}/reasoning-slider.png` });
+  await page.getByRole("button", { name: "重置推理强度" }).click();
+  await expect(page.getByRole("slider", { name: "推理强度" })).toHaveValue("2");
+  await page.getByRole("slider", { name: "推理强度" }).press("ArrowRight");
+  await page.keyboard.press("Escape");
   await expect(
     page.getByRole("button", { name: "模型与推理强度" }),
   ).toContainText("gpt-5.4");
-  await page.getByRole("button", { name: "逐次确认", exact: true }).click();
-  await expect(page.getByText("操作前由你确认", { exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "请求批准", exact: true }).click();
+  await expect(
+    page.getByText("应如何批准 FlowKey 操作？", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: `${output}/permission-modes.png` });
+  await page.evaluate(() => sessionStorage.setItem("decline-permission", "1"));
+  await page.getByRole("button", { name: /^完全访问权限/ }).click();
+  await expect(
+    page.getByRole("button", { name: "请求批准", exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() => sessionStorage.removeItem("decline-permission"));
+  await page.getByRole("button", { name: "请求批准", exact: true }).click();
+  await page.getByRole("button", { name: /^完全访问权限/ }).click();
+  await expect(
+    page.getByRole("button", { name: "完全访问权限", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "完全访问权限", exact: true }).click();
+  await page.getByRole("button", { name: /^帮我批准/ }).click();
   const initialHeight = await page
     .getByLabel("输入消息")
     .evaluate((el) => el.clientHeight);
@@ -178,6 +203,9 @@ try {
   expect(await page.evaluate(() => window.__flowkeyLastRun.model)).toBe(
     "gpt-5.4",
   );
+  expect(
+    await page.evaluate(() => window.__flowkeyLastRun.permissionMode),
+  ).toBe("auto");
   await page.screenshot({ path: `${output}/conversation.png` });
   await page.reload();
   await page
@@ -213,6 +241,12 @@ try {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.locator(".fk-robot-scene.is-ready canvas")).toBeVisible();
   await page.screenshot({ path: `${output}/dark-home-compact.png` });
+  await page.keyboard.press("Control+Shift+M");
+  await page.screenshot({ path: `${output}/dark-reasoning-slider.png` });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "帮我批准", exact: true }).click();
+  await page.screenshot({ path: `${output}/dark-permission-modes.png` });
+  await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 680, height: 680 });
   await expect
     .poll(() =>
@@ -229,6 +263,9 @@ try {
     };
   });
   await page.reload();
+  await expect(
+    page.getByRole("button", { name: "请求批准", exact: true }),
+  ).toBeVisible();
   await expect(page.locator(".fk-robot-fallback")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "今天，我们一起完成什么？" }),

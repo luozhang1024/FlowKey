@@ -13,14 +13,49 @@ pub struct Run {
     text: String,
     instructions: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,
+    #[serde(default)]
+    permission_mode: PermissionMode,
 }
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 enum ReasoningEffort {
+    Minimal,
     Low,
     Medium,
     High,
+    Xhigh,
+}
+
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PermissionMode {
+    #[default]
+    Ask,
+    Auto,
+    Full,
+}
+
+impl PermissionMode {
+    fn policies(self, cwd: &std::path::Path) -> (&'static str, &'static str, Value) {
+        match self {
+            Self::Ask => (
+                "untrusted",
+                "read-only",
+                json!({"type":"readOnly","networkAccess":false}),
+            ),
+            Self::Auto => (
+                "on-request",
+                "workspace-write",
+                json!({"type":"workspaceWrite","writableRoots":[cwd],"networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}),
+            ),
+            Self::Full => (
+                "never",
+                "danger-full-access",
+                json!({"type":"dangerFullAccess"}),
+            ),
+        }
+    }
 }
 
 #[tauri::command]
@@ -99,6 +134,7 @@ async fn execute(
         return Err("请选择有效的工作文件夹".into());
     }
     let cwd = fs::canonicalize(cwd).map_err(err)?;
+    let (approval_policy, sandbox, sandbox_policy) = run.permission_mode.policies(&cwd);
     let db = database(state)?;
     let previous: Value = run
         .thread_id
@@ -164,7 +200,7 @@ async fn execute(
                 }
                 if event["id"] == 1 && event.get("result").is_some() {
                     if let Err(e) = write(&mut stdin,json!({"method":"initialized","params":{}})).await {break Err(e);}
-                    let mut params = json!({"model":run.model,"modelProvider":"flowkey","cwd":cwd,"approvalPolicy":"untrusted","sandbox":"read-only"});
+                    let mut params = json!({"model":run.model,"modelProvider":"flowkey","cwd":cwd,"approvalPolicy":approval_policy,"sandbox":sandbox});
                     if let Some(instructions) = &run.instructions { params["developerInstructions"] = json!(instructions); }
                     let method = if thread.is_empty() { "thread/start" } else { params["threadId"]=json!(thread); "thread/resume" };
                     if let Err(e) = write(&mut stdin,json!({"id":2,"method":method,"params":params})).await {break Err(e);}
@@ -172,7 +208,7 @@ async fn execute(
                     thread = event["result"]["thread"]["id"].as_str().unwrap_or("").into();
                     if thread.is_empty() { break Err("任务引擎未返回会话标识".into()); }
                     let _ = channel.send(json!({"kind":"thread","id":thread}));
-                    let mut params = json!({"threadId":thread,"input":[{"type":"text","text":run.text,"text_elements":[]}]});
+                    let mut params = json!({"threadId":thread,"input":[{"type":"text","text":run.text,"text_elements":[]}],"approvalPolicy":approval_policy,"sandboxPolicy":sandbox_policy});
                     if let Some(effort) = run.reasoning_effort { params["effort"] = json!(effort); }
                     if let Err(e) = write(&mut stdin,json!({"id":3,"method":"turn/start","params":params})).await {break Err(e);}
                 }
@@ -252,6 +288,27 @@ async fn execute(
 mod tests {
     use super::*;
     use std::io::BufRead;
+    #[test]
+    fn permission_modes_map_to_actual_policies_and_old_requests_stay_restricted() {
+        let cwd = std::path::Path::new("C:/FlowKey/workspace");
+        let (approval, sandbox, policy) = PermissionMode::Ask.policies(cwd);
+        assert_eq!((approval, sandbox), ("untrusted", "read-only"));
+        assert_eq!(policy["networkAccess"], false);
+        let (approval, sandbox, policy) = PermissionMode::Auto.policies(cwd);
+        assert_eq!((approval, sandbox), ("on-request", "workspace-write"));
+        assert_eq!(policy["writableRoots"], json!([cwd]));
+        assert_eq!(policy["networkAccess"], false);
+        let (approval, sandbox, policy) = PermissionMode::Full.policies(cwd);
+        assert_eq!((approval, sandbox), ("never", "danger-full-access"));
+        assert_eq!(policy["type"], "dangerFullAccess");
+        let run: Run =
+            serde_json::from_value(json!({"id":"test","model":"test","text":"test"})).unwrap();
+        assert!(matches!(run.permission_mode, PermissionMode::Ask));
+        assert!(serde_json::from_value::<Run>(
+            json!({"id":"test","model":"test","text":"test","permissionMode":"invalid"})
+        )
+        .is_err());
+    }
     #[tokio::test]
     async fn native_adapter_forwards_approval_streams_and_persists_usage() {
         let state = super::super::tests::fixture();
@@ -311,6 +368,7 @@ mod tests {
             text: "Write the test file using exec_command".into(),
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
+            permission_mode: PermissionMode::Ask,
         };
         let result = execute(
             &state,
@@ -353,6 +411,7 @@ mod tests {
             text: "Continue the previous task".into(),
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
+            permission_mode: PermissionMode::Ask,
         };
         let continuation = execute(
             &state,
@@ -375,6 +434,33 @@ mod tests {
                 .unwrap(),
             100
         );
+        for permission_mode in [
+            PermissionMode::Auto,
+            PermissionMode::Full,
+            PermissionMode::Ask,
+        ] {
+            let switched = Run {
+                id: uuid::Uuid::new_v4().to_string(),
+                thread_id: result["threadId"].as_str().map(str::to_owned),
+                model: "fixture-model".into(),
+                cwd: run.cwd.clone(),
+                text: "Reply after changing permission mode".into(),
+                instructions: None,
+                reasoning_effort: Some(ReasoningEffort::High),
+                permission_mode,
+            };
+            let reply = execute(
+                &state,
+                &switched,
+                "loopback-fixture-token",
+                &channel,
+                &mut controls,
+            )
+            .await
+            .unwrap();
+            assert_eq!(reply["threadId"], result["threadId"]);
+            assert!(!reply["text"].as_str().unwrap().is_empty());
+        }
         sender.send(json!({"type":"cancel"})).unwrap();
         let cancelled = Run {
             id: uuid::Uuid::new_v4().to_string(),
@@ -384,6 +470,7 @@ mod tests {
             text: "Cancel before generation".into(),
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
+            permission_mode: PermissionMode::Ask,
         };
         assert!(execute(
             &state,

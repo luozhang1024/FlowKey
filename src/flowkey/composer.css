@@ -44,10 +44,13 @@
   gap: 5px;
   align-items: center;
   font-size: 11px;
-  color: var(--accent);
+  color: var(--muted);
   border-radius: 14px;
   padding: 6px;
   white-space: nowrap;
+}
+.fk-permission-badge.is-full {
+  color: var(--accent);
 }
 .fk-composer-model {
   display: flex;
@@ -145,9 +148,148 @@
 }
 .fk-permission-panel {
   left: 4px;
-  width: 280px;
-  padding: 16px;
+  width: 330px;
+  padding: 14px 8px 8px;
   font-size: 12px;
+}
+.fk-permission-panel > strong {
+  display: block;
+  padding: 0 8px 9px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.fk-permission-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 8px;
+  text-align: left;
+  border-radius: 9px;
+}
+.fk-permission-option b {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+}
+.fk-permission-option small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+  margin-top: 2px;
+}
+.fk-permission-option.full,
+.fk-permission-option.full small {
+  color: var(--accent);
+}
+.fk-composer-model-panel {
+  gap: 3px;
+  width: 290px;
+  padding: 12px;
+}
+.fk-effort-heading {
+  position: relative;
+  text-align: center;
+  font-size: 14px;
+  color: #5aaeff;
+  min-height: 22px;
+}
+.fk-effort-heading button {
+  position: absolute;
+  right: 0;
+  top: -3px;
+  color: var(--muted);
+  border-radius: 50%;
+  width: 25px;
+  height: 25px;
+  font-size: 20px;
+}
+.fk-effort-model {
+  display: block;
+  width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 4px 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.fk-effort-track {
+  position: relative;
+  margin-top: 9px;
+  height: 26px;
+  border-radius: 20px;
+  background: linear-gradient(
+    to right,
+    #369cff var(--effort-fill),
+    var(--hover) var(--effort-fill)
+  );
+}
+.fk-effort-dots {
+  position: absolute;
+  inset: 0 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.fk-effort-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.fk-effort-track input[type="range"] {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 26px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 20px;
+}
+.fk-effort-track input::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px #0003;
+}
+.fk-effort-track input::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+}
+.fk-composer-model-panel .fk-effort-hint {
+  font-size: 9px;
+  text-align: center;
+  margin-top: 7px;
+}
+.fk-model-options {
+  display: grid;
+  max-height: 200px;
+  overflow-y: auto;
+  gap: 2px;
+  margin-top: 5px;
+}
+.fk-model-options button {
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  padding: 9px;
+  font-size: 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  gap: 10px;
 }
 .fk-permission-panel p {
   color: var(--muted);

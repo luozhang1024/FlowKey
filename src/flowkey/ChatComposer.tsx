@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { ReasoningEffort } from "./types";
+import type { PermissionMode, ReasoningEffort } from "./types";
 
 const efforts: [ReasoningEffort, string][] = [
+  ["minimal", "极低"],
   ["low", "低"],
   ["medium", "中"],
   ["high", "高"],
+  ["xhigh", "极高"],
+];
+const permissions: [PermissionMode, string, string][] = [
+  ["ask", "请求批准", "默认只读，执行命令或修改文件时请求批准"],
+  ["auto", "帮我批准", "自动处理工作文件夹内的操作，越界或联网时请求批准"],
+  ["full", "完全访问权限", "可访问互联网和电脑上的文件，不再请求操作批准"],
 ];
 
 export function ChatComposer(props: {
@@ -13,6 +20,8 @@ export function ChatComposer(props: {
   model: string;
   models: string[];
   effort: ReasoningEffort;
+  permission: PermissionMode;
+  onPermission: (value: PermissionMode) => void;
   instruction: boolean;
   children?: ReactNode;
   onDraft: (value: string) => void;
@@ -27,8 +36,10 @@ export function ChatComposer(props: {
 }) {
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const modelInput = useRef<HTMLSelectElement>(null);
-  const [menu, setMenu] = useState<"tools" | "model" | "permissions" | "">("");
+  const slider = useRef<HTMLInputElement>(null);
+  const [menu, setMenu] = useState<
+    "tools" | "model" | "models" | "permissions" | ""
+  >("");
   useEffect(() => {
     const area = input.current!;
     area.style.height = "0px";
@@ -58,7 +69,7 @@ export function ChatComposer(props: {
     };
   }, [props.busy]);
   useEffect(() => {
-    if (menu === "model") modelInput.current?.focus();
+    if (menu === "model") slider.current?.focus();
   }, [menu]);
   const choose = (action: () => void) => {
     setMenu("");
@@ -107,7 +118,8 @@ export function ChatComposer(props: {
             <span aria-hidden="true">+</span>
           </button>
           <button
-            className="fk-permission-badge"
+            className={`fk-permission-badge ${props.permission === "full" ? "is-full" : ""}`}
+            disabled={props.busy}
             aria-expanded={menu === "permissions"}
             aria-controls="fk-permission-panel"
             onClick={() =>
@@ -126,14 +138,14 @@ export function ChatComposer(props: {
               <path d="m12 3 8 3v6c0 4-5 7-8 9-3-2-8-5-8-9V6l8-3Z" />
               <path d="m8 12 3 3 5-6" />
             </svg>
-            逐次确认
+            {permissions.find(([value]) => value === props.permission)?.[1]}
           </button>
         </div>
         <div className="fk-composer-right">
           <button
             className="fk-composer-model"
             aria-label="模型与推理强度"
-            aria-expanded={menu === "model"}
+            aria-expanded={menu === "model" || menu === "models"}
             aria-controls="fk-composer-model-panel"
             aria-keyshortcuts="Control+Shift+M"
             title="选择模型与推理强度 · Ctrl+Shift+M"
@@ -189,52 +201,120 @@ export function ChatComposer(props: {
           className="fk-composer-popover fk-permission-panel"
           id="fk-permission-panel"
         >
-          <strong>操作前由你确认</strong>
-          <p>
-            默认只读运行。超出默认权限的命令或文件修改会请求你授权；允许仅对该次请求生效。
-          </p>
+          <strong>应如何批准 FlowKey 操作？</strong>
+          {permissions.map(([value, title, description]) => (
+            <button
+              key={value}
+              className={`fk-permission-option ${value === "full" ? "full" : ""}`}
+              aria-pressed={props.permission === value}
+              onClick={() => choose(() => props.onPermission(value))}
+            >
+              <span>
+                <b>{title}</b>
+                <small>{description}</small>
+              </span>
+              <span aria-hidden="true">
+                {props.permission === value ? "✓" : ""}
+              </span>
+            </button>
+          ))}
         </div>
       )}
-      {menu === "model" && (
+      {(menu === "model" || menu === "models") && (
         <div
           className="fk-composer-popover fk-composer-model-panel"
           id="fk-composer-model-panel"
         >
-          <label htmlFor="fk-composer-model">模型</label>
-          <select
-            ref={modelInput}
-            id="fk-composer-model"
-            aria-label="选择模型"
-            value={props.model}
-            onChange={(e) => props.onModel(e.target.value)}
-          >
-            {props.models.map((id) => (
-              <option key={id}>{id}</option>
-            ))}
-          </select>
-          <label htmlFor="fk-composer-effort">推理强度</label>
-          <select
-            id="fk-composer-effort"
-            aria-label="推理强度"
-            value={props.effort}
-            onChange={(e) => props.onEffort(e.target.value as ReasoningEffort)}
-          >
-            {efforts.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <p>更高强度通常需要更长时间，实际支持以所选模型为准。</p>
+          <div className="fk-effort-heading">
+            <strong>
+              {efforts.find(([value]) => value === props.effort)?.[1]}
+            </strong>
+            <button
+              aria-label="重置推理强度"
+              title="恢复中等强度"
+              onClick={() => props.onEffort("medium")}
+            >
+              ↶
+            </button>
+          </div>
           <button
-            className="fk-primary"
-            onClick={() => {
-              setMenu("");
-              input.current?.focus();
-            }}
+            className="fk-effort-model"
+            aria-label="选择模型"
+            aria-expanded={menu === "models"}
+            onClick={() =>
+              setMenu((v) => (v === "models" ? "model" : "models"))
+            }
           >
-            完成
+            {props.model || "选择模型"} <span aria-hidden="true">›</span>
           </button>
+          {menu === "models" ? (
+            <div
+              className="fk-model-options"
+              role="group"
+              aria-label="可用模型"
+            >
+              {props.models.map((id) => (
+                <button
+                  key={id}
+                  aria-pressed={props.model === id}
+                  onClick={() => {
+                    props.onModel(id);
+                    setMenu("model");
+                  }}
+                >
+                  {id}
+                  <span aria-hidden="true">
+                    {props.model === id ? "✓" : ""}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div
+                className="fk-effort-track"
+                style={
+                  {
+                    "--effort-fill": `${
+                      (Math.max(
+                        0,
+                        efforts.findIndex(([value]) => value === props.effort),
+                      ) /
+                        (efforts.length - 1)) *
+                      100
+                    }%`,
+                  } as React.CSSProperties
+                }
+              >
+                <div className="fk-effort-dots" aria-hidden="true">
+                  {efforts.map(([value]) => (
+                    <i key={value} />
+                  ))}
+                </div>
+                <input
+                  ref={slider}
+                  type="range"
+                  min="0"
+                  max={efforts.length - 1}
+                  step="1"
+                  value={Math.max(
+                    0,
+                    efforts.findIndex(([value]) => value === props.effort),
+                  )}
+                  aria-label="推理强度"
+                  aria-valuetext={
+                    efforts.find(([value]) => value === props.effort)?.[1]
+                  }
+                  onChange={(e) =>
+                    props.onEffort(efforts[Number(e.target.value)][0])
+                  }
+                />
+              </div>
+              <p className="fk-effort-hint">
+                强度越高通常耗时越长，支持情况以模型为准。
+              </p>
+            </>
+          )}
         </div>
       )}
       {props.children}
