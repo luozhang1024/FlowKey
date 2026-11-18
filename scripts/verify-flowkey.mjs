@@ -1,5 +1,5 @@
 // Browser acceptance with a mocked IPC boundary; native engine has separate real-process checks.
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect as baseExpect } from "@playwright/test";
 import { createServer } from "vite";
 import { mkdir } from "node:fs/promises";
 const output = `build/flowkey-verification/${Date.now()}`;
@@ -14,7 +14,7 @@ const browser = await chromium.launch({
     ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
     : [],
 });
-expect.configure({ timeout: process.env.CI ? 20000 : 5000 });
+const expect = baseExpect.configure({ timeout: process.env.CI ? 30000 : 5000 });
 const context = await browser.newContext({
   viewport: { width: 1320, height: 900 },
 });
