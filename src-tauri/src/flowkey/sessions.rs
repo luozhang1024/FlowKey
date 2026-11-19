@@ -121,6 +121,8 @@ fn work_event(item: &Value, completed: bool, secret: &str) -> Option<Value> {
                         "path": clean(&change["path"])?,
                         "type": change["kind"]["type"],
                         "movePath": clean(&change["kind"]["move_path"]),
+                    "added": change["diff"].as_str().unwrap_or("").lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")).count(),
+                    "removed": change["diff"].as_str().unwrap_or("").lines().filter(|line| line.starts_with('-') && !line.starts_with("---")).count(),
                     }))
                 })
                 .collect();
@@ -231,6 +233,7 @@ async fn execute(
     let mut child = command
         .spawn()
         .map_err(|_| "无法启动运行组件，请在设置中修复")?;
+    let _ = channel.send(json!({"kind":"status","text":"正在准备会话…"}));
     #[cfg(windows)]
     let _job = crate::platform::ProcessJob::attach(&child)?;
     let mut stdin = child.stdin.take().ok_or("无法连接任务引擎")?;
@@ -270,6 +273,7 @@ async fn execute(
                     break Err(scrub(event["error"]["message"].as_str().unwrap_or("任务请求被拒绝"),secret));
                 }
                 if event["id"] == 1 && event.get("result").is_some() {
+                    let _ = channel.send(json!({"kind":"status","text":"正在准备会话…"}));
                     if let Err(e) = write(&mut stdin,json!({"method":"initialized","params":{}})).await {break Err(e);}
                     let mut params = json!({"model":run.model,"modelProvider":"flowkey","cwd":cwd,"approvalPolicy":approval_policy,"sandbox":sandbox});
                     if let Some(instructions) = &run.instructions { params["developerInstructions"] = json!(instructions); }
@@ -279,6 +283,7 @@ async fn execute(
                     thread = event["result"]["thread"]["id"].as_str().unwrap_or("").into();
                     if thread.is_empty() { break Err("任务引擎未返回会话标识".into()); }
                     let _ = channel.send(json!({"kind":"thread","id":thread}));
+                    let _ = channel.send(json!({"kind":"status","text":"正在思考…"}));
                     let mut params = json!({"threadId":thread,"input":input,"approvalPolicy":approval_policy,"sandboxPolicy":sandbox_policy});
                     if let Some(effort) = run.reasoning_effort { params["effort"] = json!(effort); }
                     if let Err(e) = write(&mut stdin,json!({"id":3,"method":"turn/start","params":params})).await {break Err(e);}
@@ -297,6 +302,9 @@ async fn execute(
                     }
                 }
                 match method {
+                    "turn/started" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
+                        let _ = channel.send(json!({"kind":"status","text":"正在思考…"}));
+                    },
                     "item/agentMessage/delta" => {
                         let text = p["delta"].as_str().unwrap_or("");
                         let id = p["itemId"].as_str().unwrap_or("");

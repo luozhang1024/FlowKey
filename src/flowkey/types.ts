@@ -8,7 +8,13 @@ export interface WorkStep {
   command?: string | null;
   output?: string | null;
   exitCode?: number | null;
-  files?: { path: string; type: string; movePath?: string | null }[];
+  files?: {
+    path: string;
+    type: string;
+    movePath?: string | null;
+    added?: number;
+    removed?: number;
+  }[];
 }
 export type ReplyPart =
   { kind: "text"; id: string; text: string } | { kind: "work"; step: WorkStep };
@@ -20,6 +26,8 @@ export interface Message {
   tools?: string[];
   parts?: ReplyPart[];
   diff?: string;
+  startedAt?: number;
+  finishedAt?: number;
 }
 export interface Conversation {
   id: string;

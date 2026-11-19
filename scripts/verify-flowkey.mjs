@@ -83,6 +83,9 @@ await context.addInitScript(() => {
         window.__flowkeyLastRun = structuredClone(args.run);
         channel(args.onEvent, { kind: "thread", id: "fixture-thread" });
         if (args.run.text === "帮我梳理项目结构") {
+          await new Promise((resolve) => {
+            window.__finishFlowkeyThinking = resolve;
+          });
           channel(args.onEvent, {
             kind: "message",
             id: "intro",
@@ -315,9 +318,15 @@ try {
   ).toBeGreaterThan(initialHeight);
   await page.getByLabel("输入消息").fill("帮我梳理项目结构");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("正在思考");
+  await expect(page.getByRole("status")).not.toContainText("正在连接");
+  await expect(page.locator(".fk-work-pending .fk-shimmer")).toBeVisible();
+  await page.evaluate(() => window.__finishFlowkeyThinking());
   await expect(page.getByText("正在搜索", { exact: true })).toBeVisible();
+  await expect(page.locator(".fk-work-title.fk-shimmer")).toBeVisible();
   await page.evaluate(() => window.__finishFlowkeySearch());
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await page.getByText("运行了 2 项操作", { exact: true }).click();
   await expect(page.getByText("正在搜索", { exact: true })).toHaveCount(0);
   await expect(page.getByText("已搜索", { exact: true })).toHaveCount(1);
   await expect(
@@ -325,7 +334,7 @@ try {
   ).toBeVisible();
   const reply = page.locator(".fk-message.assistant");
   await expect(reply).toContainText(
-    /我先检查目录。.*已搜索.*已运行命令.*已更改文件.*已经梳理了项目结构。/s,
+    /我先检查目录。.*已搜索.*已运行命令.*已编辑 1 个文件.*已经梳理了项目结构。/s,
   );
   await page.getByText("已运行命令", { exact: true }).click();
   await expect(page.getByText("构建完成", { exact: true })).toBeVisible();

@@ -1,6 +1,6 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+﻿import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ChatComposer } from "./ChatComposer";
-import { legacySteps, WorkStepRow } from "./WorkStep";
+import { legacySteps, WorkSummary, RunProgress } from "./WorkStep";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirm, open, save as saveFile } from "@tauri-apps/plugin-dialog";
@@ -470,7 +470,13 @@ export function FlowKey() {
       messages: [
         ...c.messages,
         { role: "user", content: text, images },
-        { role: "assistant", content: "", status: "running", parts: [] },
+        {
+          role: "assistant",
+          content: "",
+          status: "running",
+          parts: [],
+          startedAt: Date.now(),
+        },
       ],
     };
     setSelected(c.id);
@@ -479,7 +485,7 @@ export function FlowKey() {
     setDraft("");
     setError("");
     setImages([]);
-    setStatus("正在连接…");
+    setStatus("正在启动任务…");
     const id = uid();
     const mutate = (fn: (c: Conversation, m: Message) => void) => {
       const next = structuredClone(currentRef.current!);
@@ -493,6 +499,7 @@ export function FlowKey() {
         if (e.kind === "thread")
           mutate((next) => {
             next.threadId = e.id;
+            setStatus("正在思考…");
             void save(next).catch(() => {});
           });
         if ((e.kind === "delta" || e.kind === "message") && e.text)
@@ -556,12 +563,14 @@ export function FlowKey() {
         next.threadId = result.threadId;
         m.content = result.text || m.content;
         m.status = "completed";
+        m.finishedAt = Date.now();
       });
       setStatus("");
     } catch (e) {
       setError(String(e));
       mutate((_, m) => {
         m.status = "interrupted";
+        m.finishedAt = Date.now();
       });
       setStatus("");
     } finally {
@@ -988,19 +997,49 @@ export function FlowKey() {
                           )}
                         </div>
                         <div className="fk-message-body">
+                          {m.role === "assistant" &&
+                            !running &&
+                            m.startedAt &&
+                            m.finishedAt && (
+                              <div className="fk-work-duration">
+                                用时{" "}
+                                {Math.max(
+                                  1,
+                                  Math.round(
+                                    (m.finishedAt - m.startedAt) / 1000,
+                                  ),
+                                )}{" "}
+                                秒
+                              </div>
+                            )}
                           {m.images?.map((id) => (
                             <AttachedImage key={id} id={id} />
                           ))}
-                          {parts.map((part) =>
+                          {parts.map((part, index) =>
                             part.kind === "text" ? (
                               <RichText
                                 key={`text-${part.id}`}
                                 text={part.text}
                               />
-                            ) : (
-                              <WorkStepRow
+                            ) : index > 0 &&
+                              parts[index - 1].kind === "work" ? null : (
+                              <WorkSummary
                                 key={`work-${part.step.id}`}
-                                step={part.step}
+                                steps={parts
+                                  .slice(
+                                    index,
+                                    parts.findIndex(
+                                      (p, j) => j > index && p.kind === "text",
+                                    ) < 0
+                                      ? parts.length
+                                      : parts.findIndex(
+                                          (p, j) =>
+                                            j > index && p.kind === "text",
+                                        ),
+                                  )
+                                  .flatMap((p) =>
+                                    p.kind === "work" ? [p.step] : [],
+                                  )}
                                 active={running}
                               />
                             ),
@@ -1009,11 +1048,14 @@ export function FlowKey() {
                             <RichText text={m.content} />
                           )}
                           {running && !hasLiveStep && (
-                            <div className="fk-work-pending" role="status">
-                              {approval
-                                ? "等待你确认操作…"
-                                : status || "正在思考…"}
-                            </div>
+                            <RunProgress
+                              startedAt={m.startedAt}
+                              text={
+                                approval
+                                  ? "等待你确认操作…"
+                                  : status || "正在思考…"
+                              }
+                            />
                           )}
                           {m.role === "assistant" &&
                             !m.content &&

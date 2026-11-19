@@ -497,6 +497,80 @@ button.fk-primary:hover:not(:disabled) {
 }
 .fk-work-pending {
   padding-left: 22px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.fk-work-pending small,
+.fk-work-duration {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fk-work-duration {
+  margin-bottom: 14px;
+}
+.fk-shimmer {
+  background: linear-gradient(
+    100deg,
+    var(--muted) 25%,
+    var(--text) 48%,
+    var(--muted) 70%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: fk-status-shimmer 2.4s linear infinite;
+}
+@keyframes fk-status-shimmer {
+  from {
+    background-position: 180% 0;
+  }
+  to {
+    background-position: -80% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fk-shimmer {
+    animation: none;
+    background: none;
+    color: var(--muted);
+  }
+}
+.fk-work-group {
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.fk-work-group > summary {
+  cursor: pointer;
+}
+.fk-file-card {
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 13px;
+}
+.fk-file-card > strong {
+  display: block;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.fk-file-card .fk-work-files {
+  margin: 0;
+}
+.fk-file-card .fk-work-files li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 9px 12px;
+}
+.fk-file-counts b {
+  color: #58934b;
+  font-weight: normal;
+}
+.fk-file-counts em {
+  color: #c35c54;
+  font-style: normal;
 }
 .fk-work-line,
 .fk-work-details summary {

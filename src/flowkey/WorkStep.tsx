@@ -1,4 +1,89 @@
+import { useEffect, useState } from "react";
 import type { WorkStep } from "./types";
+
+export function RunProgress({
+  startedAt,
+  text,
+}: {
+  startedAt?: number;
+  text: string;
+}) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="fk-work-pending" role="status">
+      <span className="fk-shimmer">{text}</span>
+      {startedAt && (
+        <small aria-hidden="true">
+          {Math.max(0, Math.floor((now - startedAt) / 1000))} 秒
+        </small>
+      )}
+    </div>
+  );
+}
+
+export function WorkSummary({
+  steps,
+  active,
+}: {
+  steps: WorkStep[];
+  active: boolean;
+}) {
+  const commands = steps.filter((step) => step.type !== "files");
+  const files = new Map<string, NonNullable<WorkStep["files"]>[number]>();
+  for (const step of steps) {
+    if (step.type === "files" && step.status === "completed")
+      for (const file of step.files || []) files.set(file.path, file);
+  }
+  const live = commands.filter((step) => step.status === "running" && active);
+  const finished = commands.filter((step) => !live.includes(step));
+  return (
+    <>
+      {finished.length > 0 && (
+        <details className="fk-work-group">
+          <summary>
+            运行了 {finished.length} 项操作
+            {finished.some((step) => step.status === "failed")
+              ? " · 有操作失败"
+              : ""}
+          </summary>
+          {finished.map((step) => (
+            <WorkStepRow key={step.id} step={step} active={false} />
+          ))}
+        </details>
+      )}
+      {live.map((step) => (
+        <WorkStepRow key={step.id} step={step} active />
+      ))}
+      {steps
+        .filter((step) => step.type === "files" && step.status !== "completed")
+        .map((step) => (
+          <WorkStepRow key={step.id} step={step} active={active} />
+        ))}
+      {files.size > 0 && (
+        <div className="fk-file-card">
+          <strong>已编辑 {files.size} 个文件</strong>
+          <ul className="fk-work-files">
+            {[...files.values()].map((file) => (
+              <li key={file.path}>
+                <code>
+                  {file.path}
+                  {file.movePath ? ` → ${file.movePath}` : ""}
+                </code>
+                <span className="fk-file-counts">
+                  <b>+{file.added ?? 0}</b> <em>−{file.removed ?? 0}</em>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
 
 const labels = {
   search: ["正在搜索", "已搜索", "搜索"],
@@ -110,7 +195,9 @@ export function WorkStepRow({
       >
         {live ? "" : step.status === "completed" ? "✓" : "·"}
       </span>
-      <span className="fk-work-title">{title}</span>
+      <span className={`fk-work-title${live ? " fk-shimmer" : ""}`}>
+        {title}
+      </span>
       {subject && (
         <code className="fk-work-subject" title={subject}>
           {subject}
