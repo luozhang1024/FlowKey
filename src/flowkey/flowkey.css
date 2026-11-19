@@ -488,15 +488,95 @@ button.fk-primary:hover:not(:disabled) {
   margin: 7px 0 0 -5px;
   border-radius: 5px;
 }
-.fk-thinking {
+.fk-work-step,
+.fk-work-pending {
   color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 6px 0;
 }
-.fk-thinking > span {
+.fk-work-pending {
+  padding-left: 22px;
+}
+.fk-work-line,
+.fk-work-details summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.fk-work-details summary {
+  cursor: pointer;
+  list-style: none;
+}
+.fk-work-details summary::-webkit-details-marker {
+  display: none;
+}
+.fk-work-details summary::after {
+  content: "›";
+}
+.fk-work-details[open] summary::after {
+  transform: rotate(90deg);
+}
+.fk-work-mark {
+  flex: 0 0 14px;
+  text-align: center;
+}
+.fk-work-mark.is-running::before {
+  content: "";
   display: inline-block;
-  animation: pulse 1.5s infinite;
-  font-size: 22px;
-  vertical-align: middle;
-  margin-left: 6px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: fk-work-spin 1s linear infinite;
+}
+@keyframes fk-work-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fk-work-mark.is-running::before {
+    animation: none;
+  }
+}
+.fk-work-title {
+  flex-shrink: 0;
+}
+.fk-work-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fk-work-details pre,
+.fk-work-details small {
+  margin: 6px 0 6px 22px;
+}
+.fk-work-details pre {
+  padding: 8px 10px;
+  max-height: 200px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--code);
+  border-radius: 6px;
+}
+.fk-work-files {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 8px 22px;
+}
+.fk-work-files li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+}
+.fk-work-files code {
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 .fk-tools {
   margin: 12px 0;
@@ -620,21 +700,6 @@ button.fk-primary:hover:not(:disabled) {
   padding: 9px;
   text-align: left;
   font-size: 12px;
-}
-.fk-run-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--muted);
-  margin: 8px 0 12px;
-}
-.fk-run-status i {
-  width: 6px;
-  height: 6px;
-  background: var(--accent);
-  border-radius: 50%;
-  animation: pulse 1.2s infinite;
 }
 .fk-alert {
   padding: 12px 15px;

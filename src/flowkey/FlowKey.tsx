@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ChatComposer } from "./ChatComposer";
+import { legacySteps, WorkStepRow } from "./WorkStep";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirm, open, save as saveFile } from "@tauri-apps/plugin-dialog";
@@ -469,7 +470,7 @@ export function FlowKey() {
       messages: [
         ...c.messages,
         { role: "user", content: text, images },
-        { role: "assistant", content: "", status: "running", tools: [] },
+        { role: "assistant", content: "", status: "running", parts: [] },
       ],
     };
     setSelected(c.id);
@@ -494,19 +495,41 @@ export function FlowKey() {
             next.threadId = e.id;
             void save(next).catch(() => {});
           });
-        if (e.kind === "delta")
+        if ((e.kind === "delta" || e.kind === "message") && e.text)
           mutate((_, m) => {
-            m.content += e.text || "";
+            const parts = (m.parts ??= []);
+            const id = e.id ?? "";
+            const index = parts.findIndex(
+              (part) => part.kind === "text" && part.id === id,
+            );
+            const previous = parts[index];
+            const text =
+              (e.kind === "delta" && previous?.kind === "text"
+                ? previous.text
+                : "") + e.text;
+            const part = { kind: "text" as const, id, text };
+            if (index < 0) parts.push(part);
+            else parts[index] = part;
+            m.content = parts
+              .flatMap((part) => (part.kind === "text" ? [part.text] : []))
+              .join("\n\n");
             setStatus("正在回复…");
           });
         if (e.kind === "status") setStatus(e.text || "");
         if (e.kind === "approval") setApproval(e);
         if (e.kind === "approval_done") setApproval(null);
-        if (e.kind === "tool")
+        if (e.kind === "work" && e.step) {
+          const step = e.step;
           mutate((_, m) => {
-            m.tools = [...(m.tools || []), e.detail || ""].slice(-100);
-            setStatus("正在执行任务…");
+            const parts = (m.parts ??= []);
+            const index = parts.findIndex(
+              (part) => part.kind === "work" && part.step.id === step.id,
+            );
+            if (index < 0) parts.push({ kind: "work", step });
+            else parts[index] = { kind: "work", step };
+            setStatus("正在思考…");
           });
+        }
         if (e.kind === "diff")
           mutate((_, m) => {
             m.diff = e.text;
@@ -939,66 +962,92 @@ export function FlowKey() {
                     </div>
                   </section>
                 ) : (
-                  current.messages.map((m, i) => (
-                    <article key={i} className={`fk-message ${m.role}`}>
-                      <div className="fk-message-label">
-                        {m.role === "assistant" ? (
-                          <>
-                            <Mark small />
-                            <strong>FlowKey</strong>
-                          </>
-                        ) : (
-                          "你"
-                        )}
-                      </div>
-                      <div className="fk-message-body">
-                        {m.images?.map((id) => (
-                          <AttachedImage key={id} id={id} />
-                        ))}
-                        {m.content ? (
-                          <RichText text={m.content} />
-                        ) : m.status === "running" ? (
-                          <span className="fk-thinking">
-                            正在思考<span>···</span>
-                          </span>
-                        ) : (
-                          <span className="fk-note">
-                            本次任务没有返回文本回复。
-                          </span>
-                        )}
-                        {!!m.tools?.length && (
-                          <details className="fk-tools">
-                            <summary>
-                              任务活动 · {m.tools.length} 条记录
-                            </summary>
-                            {m.tools.map((t, j) => (
-                              <pre key={j}>{operationText(t)}</pre>
-                            ))}
-                          </details>
-                        )}
-                        {m.diff && (
-                          <details className="fk-tools">
-                            <summary>查看文件改动</summary>
-                            <pre>{m.diff}</pre>
-                          </details>
-                        )}
-                        {m.status === "interrupted" && (
-                          <small className="fk-interrupted">任务已中断</small>
-                        )}
-                        {m.content && m.role === "assistant" && (
-                          <button
-                            className="fk-copy"
-                            aria-label="复制回复"
-                            onClick={() =>
-                              void navigator.clipboard.writeText(m.content)
-                            }
-                          >
-                            <Icon name="copy" />
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  ))
+                  current.messages.map((m, i) => {
+                    const parts =
+                      m.parts ??
+                      legacySteps(m.tools || []).map((step) => ({
+                        kind: "work" as const,
+                        step,
+                      }));
+                    const running = m.status === "running";
+                    const hasLiveStep = parts.some(
+                      (part) =>
+                        part.kind === "work" && part.step.status === "running",
+                    );
+                    const hasText = parts.some((part) => part.kind === "text");
+                    return (
+                      <article key={i} className={`fk-message ${m.role}`}>
+                        <div className="fk-message-label">
+                          {m.role === "assistant" ? (
+                            <>
+                              <Mark small />
+                              <strong>FlowKey</strong>
+                            </>
+                          ) : (
+                            "你"
+                          )}
+                        </div>
+                        <div className="fk-message-body">
+                          {m.images?.map((id) => (
+                            <AttachedImage key={id} id={id} />
+                          ))}
+                          {parts.map((part) =>
+                            part.kind === "text" ? (
+                              <RichText
+                                key={`text-${part.id}`}
+                                text={part.text}
+                              />
+                            ) : (
+                              <WorkStepRow
+                                key={`work-${part.step.id}`}
+                                step={part.step}
+                                active={running}
+                              />
+                            ),
+                          )}
+                          {m.content && !hasText && (
+                            <RichText text={m.content} />
+                          )}
+                          {running && !hasLiveStep && (
+                            <div className="fk-work-pending" role="status">
+                              {approval
+                                ? "等待你确认操作…"
+                                : status || "正在思考…"}
+                            </div>
+                          )}
+                          {m.role === "assistant" &&
+                            !m.content &&
+                            !parts.length &&
+                            !m.diff &&
+                            m.status === "completed" && (
+                              <span className="fk-note">
+                                本次任务没有返回文本回复。
+                              </span>
+                            )}
+                          {m.diff && (
+                            <details className="fk-tools">
+                              <summary>查看文件改动</summary>
+                              <pre>{m.diff}</pre>
+                            </details>
+                          )}
+                          {m.status === "interrupted" && (
+                            <small className="fk-interrupted">任务已中断</small>
+                          )}
+                          {m.content && m.role === "assistant" && (
+                            <button
+                              className="fk-copy"
+                              aria-label="复制回复"
+                              onClick={() =>
+                                void navigator.clipboard.writeText(m.content)
+                              }
+                            >
+                              <Icon name="copy" />
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })
                 )}
                 <div ref={bottom} />
               </div>
@@ -1042,12 +1091,6 @@ export function FlowKey() {
                   </div>
                 </div>
               )}
-              {status && (
-                <div className="fk-run-status">
-                  <i />
-                  {status}
-                </div>
-              )}
               <ChatComposer
                 draft={draft}
                 busy={busy}
@@ -1061,10 +1104,15 @@ export function FlowKey() {
                 }
                 hasImages={!!images.length}
                 onPaste={(event) => {
-                  const files = Array.from(event.clipboardData.items)
+                  const items = Array.from(event.clipboardData.items || [])
                     .filter((item) => item.type.startsWith("image/"))
                     .map((item) => item.getAsFile())
                     .filter((file): file is File => !!file);
+                  const files = items.length
+                    ? items
+                    : Array.from(event.clipboardData.files || []).filter(
+                        (file) => file.type.startsWith("image/"),
+                      );
                   if (!files.length) return;
                   event.preventDefault();
                   void action(async () => {
@@ -1099,26 +1147,32 @@ export function FlowKey() {
                   }).catch((e) => setError(String(e)))
                 }
                 onAttach={() => void action(attach)}
-              >
-                {!!images.length && (
-                  <div className="fk-image-attachments">
-                    {images.map((id) => (
-                      <div key={id}>
-                        <AttachedImage id={id} />
-                        <button
-                          aria-label="移除图片"
-                          disabled={busy || working}
-                          onClick={() =>
-                            setImages((v) => v.filter((item) => item !== id))
-                          }
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </ChatComposer>
+                attachments={
+                  !!images.length && (
+                    <div
+                      className="fk-image-attachments"
+                      role="group"
+                      aria-label="待发送图片"
+                    >
+                      {images.map((id) => (
+                        <div key={id}>
+                          <AttachedImage id={id} />
+                          <button
+                            aria-label="移除图片"
+                            title="移除图片"
+                            disabled={busy || working}
+                            onClick={() =>
+                              setImages((v) => v.filter((item) => item !== id))
+                            }
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                }
+              />
               <p className="fk-composer-note">
                 Enter 发送 · Shift + Enter 换行 · Ctrl + Shift + M
                 选择模型与推理强度

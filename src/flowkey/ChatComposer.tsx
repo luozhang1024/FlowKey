@@ -25,7 +25,7 @@ export function ChatComposer(props: {
   onPermission: (value: PermissionMode) => void;
   hasImages: boolean;
   onPaste: React.ClipboardEventHandler<HTMLTextAreaElement>;
-  children?: ReactNode;
+  attachments?: ReactNode;
   onDraft: (value: string) => void;
   onModel: (value: string) => void;
   onEffort: (value: ReasoningEffort) => void;
@@ -74,6 +74,7 @@ export function ChatComposer(props: {
   };
   return (
     <div className="fk-composer fk-compact-composer" ref={root}>
+      {props.attachments}
       <textarea
         ref={input}
         aria-label="输入消息"
@@ -289,7 +290,6 @@ export function ChatComposer(props: {
           )}
         </div>
       )}
-      {props.children}
     </div>
   );
 }

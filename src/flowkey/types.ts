@@ -1,11 +1,24 @@
 export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
 export type PermissionMode = "ask" | "auto" | "full";
+export interface WorkStep {
+  id: string;
+  type: "search" | "read" | "list" | "command" | "files" | "tool";
+  status: "running" | "completed" | "failed" | "declined";
+  subject?: string | null;
+  command?: string | null;
+  output?: string | null;
+  exitCode?: number | null;
+  files?: { path: string; type: string; movePath?: string | null }[];
+}
+export type ReplyPart =
+  { kind: "text"; id: string; text: string } | { kind: "work"; step: WorkStep };
 export interface Message {
   role: "user" | "assistant";
   content: string;
   images?: string[];
   status?: string;
   tools?: string[];
+  parts?: ReplyPart[];
   diff?: string;
 }
 export interface Conversation {
@@ -52,4 +65,5 @@ export interface FlowEvent {
   id?: string;
   detail?: string;
   operation?: string;
+  step?: WorkStep;
 }

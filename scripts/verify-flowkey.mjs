@@ -82,6 +82,51 @@ await context.addInitScript(() => {
       if (command === "flow_run") {
         window.__flowkeyLastRun = structuredClone(args.run);
         channel(args.onEvent, { kind: "thread", id: "fixture-thread" });
+        if (args.run.text === "帮我梳理项目结构") {
+          channel(args.onEvent, {
+            kind: "message",
+            id: "intro",
+            text: "我先检查目录。",
+          });
+          const work = (step) => channel(args.onEvent, { kind: "work", step });
+          work({
+            id: "search",
+            type: "search",
+            status: "running",
+            subject: "项目入口",
+          });
+          await new Promise((resolve) => {
+            window.__finishFlowkeySearch = resolve;
+          });
+          work({
+            id: "search",
+            type: "search",
+            status: "completed",
+            subject: "项目入口",
+          });
+          const command = {
+            id: "command",
+            type: "command",
+            command: "npm run build",
+          };
+          work({ ...command, status: "running" });
+          work({
+            ...command,
+            status: "completed",
+            output: "\x1b[32m构建完成\x1b[0m",
+            exitCode: 0,
+          });
+          work({
+            id: "files",
+            type: "files",
+            status: "completed",
+            files: [{ path: "docs/项目概览.md", type: "add" }],
+          });
+          channel(args.onEvent, {
+            kind: "diff",
+            text: "diff --git a/docs/项目概览.md b/docs/项目概览.md\n+项目说明",
+          });
+        }
         channel(args.onEvent, { kind: "status", text: "正在读取项目…" });
         channel(args.onEvent, {
           kind: "delta",
@@ -188,6 +233,11 @@ try {
     );
   });
   await expect(page.getByRole("img", { name: "图片附件" })).toBeVisible();
+  const preview = await page
+    .getByRole("group", { name: "待发送图片" })
+    .boundingBox();
+  const editor = await page.getByLabel("输入消息").boundingBox();
+  expect(preview.y + preview.height).toBeLessThanOrEqual(editor.y);
   await page.getByRole("button", { name: "移除图片" }).click();
   await expect(page.getByRole("img", { name: "图片附件" })).toHaveCount(0);
   await page.getByLabel("输入消息").evaluate((input) => {
@@ -265,7 +315,22 @@ try {
   ).toBeGreaterThan(initialHeight);
   await page.getByLabel("输入消息").fill("帮我梳理项目结构");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByText("正在搜索", { exact: true })).toBeVisible();
+  await page.evaluate(() => window.__finishFlowkeySearch());
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await expect(page.getByText("正在搜索", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("已搜索", { exact: true })).toHaveCount(1);
+  await expect(
+    page.getByText("docs/项目概览.md", { exact: true }),
+  ).toBeVisible();
+  const reply = page.locator(".fk-message.assistant");
+  await expect(reply).toContainText(
+    /我先检查目录。.*已搜索.*已运行命令.*已更改文件.*已经梳理了项目结构。/s,
+  );
+  await page.getByText("已运行命令", { exact: true }).click();
+  await expect(page.getByText("构建完成", { exact: true })).toBeVisible();
+  await page.getByText("查看文件改动", { exact: true }).click();
+  await expect(page.getByText("+项目说明", { exact: false })).toBeVisible();
   await expect(page.locator(".fk-robot-scene")).toHaveCount(0);
   expect(
     await page.evaluate(() => window.__flowkeyLastRun.reasoningEffort),
@@ -282,6 +347,10 @@ try {
     .getByRole("button", { name: "帮我梳理项目结构", exact: true })
     .click();
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await expect(page.getByText("已运行命令", { exact: true })).toHaveCount(1);
+  await expect(
+    page.getByText("docs/项目概览.md", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "FlowKey 设置" }).click();
   await expect(page.getByText("2,840", { exact: true })).toBeVisible();
   await page.screenshot({ path: `${output}/statistics.png` });

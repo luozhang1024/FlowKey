@@ -78,6 +78,68 @@ fn scrub(text: &str, secret: &str) -> String {
         .take(6000)
         .collect()
 }
+
+fn work_event(item: &Value, completed: bool, secret: &str) -> Option<Value> {
+    let clean = |value: &Value| value.as_str().map(|s| scrub(s, secret));
+    let status = match (completed, item["status"].as_str()) {
+        (false, _) => "running",
+        (_, Some("declined")) => "declined",
+        (_, Some("failed")) => "failed",
+        _ if item["exitCode"].as_i64().is_some_and(|code| code != 0) => "failed",
+        _ => "completed",
+    };
+    let mut step = json!({"id":item["id"].as_str()?, "status":status});
+    match item["type"].as_str()? {
+        "commandExecution" => {
+            let actions = item["commandActions"].as_array();
+            let classify = |kind| {
+                actions.is_some_and(|actions| {
+                    !actions.is_empty() && actions.iter().all(|action| action["type"] == kind)
+                })
+            };
+            let (kind, subject) = if classify("search") {
+                ("search", clean(&item["commandActions"][0]["query"]))
+            } else if classify("read") {
+                ("read", clean(&item["commandActions"][0]["path"]))
+            } else if classify("listFiles") {
+                ("list", clean(&item["commandActions"][0]["path"]))
+            } else {
+                ("command", None)
+            };
+            step["type"] = json!(kind);
+            step["subject"] = json!(subject);
+            step["command"] = json!(clean(&item["command"]));
+            step["output"] = json!(clean(&item["aggregatedOutput"]));
+            step["exitCode"] = item["exitCode"].clone();
+        }
+        "fileChange" => {
+            let files: Vec<_> = item["changes"]
+                .as_array()?
+                .iter()
+                .filter_map(|change| {
+                    Some(json!({
+                        "path": clean(&change["path"])?,
+                        "type": change["kind"]["type"],
+                        "movePath": clean(&change["kind"]["move_path"]),
+                    }))
+                })
+                .collect();
+            step["type"] = json!("files");
+            step["files"] = json!(files);
+        }
+        "webSearch" => {
+            step["type"] = json!("search");
+            step["subject"] = json!(clean(&item["query"]));
+        }
+        "mcpToolCall" | "dynamicToolCall" => {
+            step["type"] = json!("tool");
+            step["subject"] = json!(clean(&item["tool"]));
+        }
+        _ => return None,
+    }
+    Some(json!({"kind":"work","step":step}))
+}
+
 async fn write(input: &mut tokio::process::ChildStdin, value: Value) -> Result<(), String> {
     let mut bytes = serde_json::to_vec(&value).map_err(err)?;
     bytes.push(b'\n');
@@ -182,6 +244,8 @@ async fn execute(
     let mut thread = run.thread_id.clone().unwrap_or_default();
     let mut pending: HashMap<String, Value> = HashMap::new();
     let mut answer = String::new();
+    let mut streamed = HashMap::<String, String>::new();
+    let mut received_bytes = 0;
     let mut usage: Option<Value> = None;
     let timeout = tokio::time::sleep(std::time::Duration::from_secs(1800));
     tokio::pin!(timeout);
@@ -235,18 +299,25 @@ async fn execute(
                 match method {
                     "item/agentMessage/delta" => {
                         let text = p["delta"].as_str().unwrap_or("");
-                        answer.push_str(text);
-                        let _ = channel.send(json!({"kind":"delta","text":scrub(text,secret)}));
+                        let id = p["itemId"].as_str().unwrap_or("");
+                        streamed.entry(id.to_owned()).or_default().push_str(text);
+                        received_bytes += text.len();
+                        let _ = channel.send(json!({"kind":"delta","id":id,"text":text.replace(secret,"[凭据已隐藏]")}));
                     },
                     "item/started" | "item/completed" => {
                         let item=&p["item"];
-                        if method=="item/completed" && item["type"]=="agentMessage" && answer.is_empty() {
-                            let text=item["text"].as_str().unwrap_or("");
-                            answer.push_str(text);
-                            let _ = channel.send(json!({"kind":"delta","text":scrub(text,secret)}));
-                        }
-                        if item["type"] == "commandExecution" || item["type"] == "fileChange" {
-                            let _ = channel.send(json!({"kind":"tool","detail":scrub(&item.to_string(),secret)}));
+                        let completed = method == "item/completed";
+                        if completed && item["type"]=="agentMessage" {
+                            let id = item["id"].as_str().unwrap_or("");
+                            let partial = streamed.remove(id).unwrap_or_default();
+                            let text = item["text"].as_str().filter(|text| !text.is_empty()).unwrap_or(&partial);
+                            if !text.is_empty() {
+                                if !answer.is_empty() { answer.push_str("\n\n"); }
+                                answer.push_str(text);
+                                let _ = channel.send(json!({"kind":"message","id":id,"text":text.replace(secret,"[凭据已隐藏]")}));
+                            }
+                        } else if let Some(event) = work_event(item, completed, secret) {
+                            let _ = channel.send(event);
                         }
                     },
                     "turn/diff/updated" => { let _ = channel.send(json!({"kind":"diff","text":scrub(p["diff"].as_str().unwrap_or(""),secret)})); },
@@ -258,7 +329,7 @@ async fn execute(
                     },
                     _ => {}
                 }
-                if answer.len()>4*1024*1024 {break Err("回复超过大小限制".into());}
+                if received_bytes > 4*1024*1024 || answer.len() > 4*1024*1024 {break Err("回复超过大小限制".into());}
             }
         }
     };
@@ -295,6 +366,27 @@ async fn execute(
 mod tests {
     use super::*;
     use std::io::BufRead;
+    #[test]
+    fn work_event_preserves_chinese_and_hides_credentials_without_cutting_json() {
+        let item = json!({
+            "id":"command-1", "type":"commandExecution", "command":"rg 项目入口",
+            "commandActions":[{"type":"search","query":"项目入口"}],
+            "status":"completed", "exitCode":0,
+            "aggregatedOutput": format!("输出 token-value {}", "长".repeat(7000))
+        });
+        let running = work_event(&item, false, "token-value").unwrap();
+        let completed = work_event(&item, true, "token-value").unwrap();
+        assert_eq!(running["step"]["status"], "running");
+        assert_eq!(running["step"]["id"], completed["step"]["id"]);
+        assert_eq!(completed["step"]["status"], "completed");
+        assert_eq!(completed["step"]["type"], "search");
+        assert_eq!(completed["step"]["subject"], "项目入口");
+        assert!(completed["step"]["output"]
+            .as_str()
+            .unwrap()
+            .starts_with("输出 [凭据已隐藏]"));
+        assert!(!completed.to_string().contains("token-value"));
+    }
     #[test]
     fn permission_modes_map_to_actual_policies_and_old_requests_stay_restricted() {
         let cwd = std::path::Path::new("C:/FlowKey/workspace");
@@ -407,6 +499,20 @@ mod tests {
             .unwrap()
             .iter()
             .any(|e| e["kind"] == "approval"));
+        {
+            let events = events.lock().unwrap();
+            let start = events
+                .iter()
+                .find(|e| {
+                    e["kind"] == "work"
+                        && e["step"]["type"] == "command"
+                        && e["step"]["status"] == "running"
+                })
+                .unwrap();
+            assert!(events.iter().any(|e| e["kind"] == "work"
+                && e["step"]["id"] == start["step"]["id"]
+                && e["step"]["status"] == "completed"));
+        }
         assert!(database(&state)
             .unwrap()
             .query_row(

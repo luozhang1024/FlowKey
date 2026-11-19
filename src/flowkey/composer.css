@@ -331,7 +331,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 10px;
+  padding: 10px 12px 0;
 }
 .fk-image-attachments > div {
   position: relative;
@@ -343,11 +343,24 @@
   object-fit: contain;
 }
 .fk-image-attachments .fk-attached-image {
+  display: block;
   width: 90px;
   height: 70px;
+  object-fit: cover;
+  border: 1px solid var(--line);
 }
 .fk-image-attachments button {
   position: absolute;
-  right: 0;
-  top: 0;
+  right: 4px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  background: #202124e6;
+  color: white;
+  font-size: 16px;
+  line-height: 1;
 }
