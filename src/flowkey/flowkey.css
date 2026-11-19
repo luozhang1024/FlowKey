@@ -429,7 +429,7 @@ button.fk-primary:hover:not(:disabled) {
   line-height: 1.8;
 }
 .fk-message-body {
-  line-height: 1.85;
+  line-height: 1.7;
   word-break: break-word;
   font-size: 14px;
   min-width: 0;
@@ -438,11 +438,20 @@ button.fk-primary:hover:not(:disabled) {
   padding-left: 33px;
 }
 .fk-prose {
+  white-space: normal;
+}
+.fk-paragraph + .fk-paragraph {
+  margin-top: 10px;
+}
+.fk-paragraph > div {
   white-space: pre-wrap;
 }
 .fk-prose h3 {
-  margin: 15px 0 7px;
+  margin: 12px 0 6px;
   font-size: 17px;
+}
+.fk-prose:first-child .fk-paragraph:first-child h3:first-child {
+  margin-top: 0;
 }
 .fk-prose code {
   font-family: Consolas, monospace;
@@ -458,7 +467,7 @@ button.fk-primary:hover:not(:disabled) {
   border: 1px solid var(--line);
   border-radius: 9px;
   overflow: hidden;
-  margin: 16px 0;
+  margin: 12px 0;
   background: var(--code);
 }
 .fk-code header {

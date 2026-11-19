@@ -178,56 +178,70 @@ function AttachedImage({ id }: { id: string }) {
 function RichText({ text }: { text: string }) {
   return (
     <>
-      {text.split(/(```[\s\S]*?```)/g).map((part, i) => {
-        if (part.startsWith("```")) {
-          const code = part.slice(3, -3);
-          const split = code.indexOf("\n");
+      {text
+        .replace(/\r\n?/g, "\n")
+        .split(/(```[\s\S]*?```)/g)
+        .map((part, i) => {
+          if (part.startsWith("```")) {
+            const code = part.slice(3, -3);
+            const split = code.indexOf("\n");
+            return (
+              <div className="fk-code" key={i}>
+                <header>
+                  {split >= 0 ? code.slice(0, split) : "代码"}
+                  <button
+                    onClick={() =>
+                      void navigator.clipboard.writeText(
+                        split >= 0 ? code.slice(split + 1) : code,
+                      )
+                    }
+                  >
+                    复制
+                  </button>
+                </header>
+                <pre>
+                  {(split >= 0 ? code.slice(split + 1) : code).replace(
+                    /\n$/,
+                    "",
+                  )}
+                </pre>
+              </div>
+            );
+          }
+          const prose = part.trim();
+          if (!prose) return null;
           return (
-            <div className="fk-code" key={i}>
-              <header>
-                {split >= 0 ? code.slice(0, split) : "代码"}
-                <button
-                  onClick={() =>
-                    void navigator.clipboard.writeText(
-                      split >= 0 ? code.slice(split + 1) : code,
-                    )
-                  }
-                >
-                  复制
-                </button>
-              </header>
-              <pre>{split >= 0 ? code.slice(split + 1) : code}</pre>
+            <div className="fk-prose" key={i}>
+              {prose.split(/\n[ \t]*\n+/).map((paragraph, block) => (
+                <div className="fk-paragraph" key={block}>
+                  {paragraph.split("\n").map((line, j) => {
+                    const content = line
+                      .split(/(`[^`]+`|\*\*[^*]+\*\*)/g)
+                      .map((s, k) =>
+                        s.startsWith("`") ? (
+                          <code key={k}>{s.slice(1, -1)}</code>
+                        ) : s.startsWith("**") ? (
+                          <strong key={k}>{s.slice(2, -2)}</strong>
+                        ) : (
+                          s
+                        ),
+                      );
+                    return /^#{1,3} /.test(line) ? (
+                      <h3 key={j}>{line.replace(/^#+ /, "")}</h3>
+                    ) : (
+                      <div
+                        key={j}
+                        className={/^[-*] /.test(line) ? "fk-list-line" : ""}
+                      >
+                        {content}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
           );
-        }
-        return (
-          <div className="fk-prose" key={i}>
-            {part.split("\n").map((line, j) => {
-              const content = line
-                .split(/(`[^`]+`|\*\*[^*]+\*\*)/g)
-                .map((s, k) =>
-                  s.startsWith("`") ? (
-                    <code key={k}>{s.slice(1, -1)}</code>
-                  ) : s.startsWith("**") ? (
-                    <strong key={k}>{s.slice(2, -2)}</strong>
-                  ) : (
-                    s
-                  ),
-                );
-              return /^#{1,3} /.test(line) ? (
-                <h3 key={j}>{line.replace(/^#+ /, "")}</h3>
-              ) : (
-                <div
-                  key={j}
-                  className={/^[-*] /.test(line) ? "fk-list-line" : ""}
-                >
-                  {content.length === 1 && !line ? <br /> : content}
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
+        })}
     </>
   );
 }
@@ -1609,12 +1623,7 @@ export function FlowKey() {
                     </small>
                   </div>
                   <div className="fk-setting-row">
-                    <span>
-                      软件更新
-                      <span className="fk-note">
-                        检查 GitHub 上的最新正式版（私有仓库请登录发布页查看）
-                      </span>
-                    </span>
+                    <span>软件更新</span>
                     <button
                       disabled={working}
                       onClick={() =>
@@ -1629,7 +1638,7 @@ export function FlowKey() {
                           setNotice(
                             result.available
                               ? `发现新版本 ${result.version}`
-                              : "当前已是最新正式版",
+                              : "当前已是最新版本",
                           );
                         })
                       }
@@ -1637,15 +1646,6 @@ export function FlowKey() {
                       {working ? "检查中…" : "检查更新"}
                     </button>
                   </div>
-                  <button
-                    onClick={() =>
-                      void action(async () => {
-                        await invoke("flow_open_latest_release");
-                      })
-                    }
-                  >
-                    打开 GitHub 发布页
-                  </button>
                   {release?.available && (
                     <div className="fk-library-card">
                       <strong>FlowKey {release.version}</strong>

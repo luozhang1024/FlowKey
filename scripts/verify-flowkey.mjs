@@ -263,6 +263,16 @@ try {
   ).toBeEnabled();
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  const codeBlock = page.locator(".fk-message.assistant .fk-code").first();
+  const codeGap = await codeBlock.evaluate((node) => {
+    const previous = node.previousElementSibling;
+    return previous
+      ? node.getBoundingClientRect().top -
+          previous.getBoundingClientRect().bottom
+      : 0;
+  });
+  expect(codeGap).toBeLessThanOrEqual(14);
+  await expect(page.locator(".fk-prose br")).toHaveCount(0);
   expect(await page.evaluate(() => window.__flowkeyLastRun.images)).toEqual([
     "fixture-image",
   ]);
@@ -375,6 +385,10 @@ try {
   await page.getByRole("button", { name: "Skill 市场", exact: true }).click();
   await expect(page.getByRole("button", { name: "导入 ZIP" })).toBeVisible();
   await page.getByRole("button", { name: "通用与关于", exact: true }).click();
+  await expect(page.getByRole("dialog")).not.toContainText("GitHub");
+  await expect(
+    page.getByRole("button", { name: "打开 GitHub 发布页" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "检查更新", exact: true }).click();
   await expect(page.getByText("FlowKey 1.1.0", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "下载更新", exact: true }).click();
