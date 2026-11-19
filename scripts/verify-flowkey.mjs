@@ -26,7 +26,8 @@ await context.addInitScript(() => {
     sessionStorage.getItem("flowkey-fixture") || "null",
   ) || {
     activated: false,
-    models: ["gpt-6.1-sol", "gpt-5.4"],
+    models: ["gpt-5.4", "gpt-6.1-sol"],
+    cards: [],
     conversations: [],
     prompts: [],
     version: "1.0.1",
@@ -60,8 +61,27 @@ await context.addInitScript(() => {
       if (command === "flow_activate") {
         if (args.card === "bad") throw "卡密格式不正确，请检查后重试";
         snapshot.activated = true;
+        snapshot.cards ??= [];
+        snapshot.cards.forEach((card) => (card.selected = false));
+        const existing = snapshot.cards.find((card) => card.id === args.card);
+        if (existing) existing.selected = true;
+        else
+          snapshot.cards.push({
+            id: args.card,
+            label: `卡密 ${snapshot.cards.length + 1}`,
+            selected: true,
+          });
         sessionStorage.setItem("flowkey-fixture", JSON.stringify(snapshot));
-        return { models: snapshot.models };
+        return { models: snapshot.models, cards: snapshot.cards };
+      }
+      if (command === "flow_card_select") {
+        snapshot.cards.forEach((card) => (card.selected = card.id === args.id));
+        sessionStorage.setItem("flowkey-fixture", JSON.stringify(snapshot));
+        return { models: snapshot.models, cards: snapshot.cards };
+      }
+      if (command === "flow_open_card_shop") {
+        window.__flowkeyShopOpened = true;
+        return;
       }
       if (command === "flow_save") {
         const list =
@@ -205,6 +225,9 @@ try {
     page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "关闭提示" }).click();
+  await expect(
+    page.getByRole("button", { name: "模型与推理强度" }),
+  ).toContainText("gpt-6.1-sol");
   await expect(page.locator(".fk-robot-scene.is-ready canvas")).toBeVisible();
   await expect(page.locator(".fk-robot-scene canvas")).toHaveCSS(
     "opacity",
@@ -384,6 +407,24 @@ try {
   await expect(page.getByText("代码审查", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Skill 市场", exact: true }).click();
   await expect(page.getByRole("button", { name: "导入 ZIP" })).toBeVisible();
+  await page.getByRole("button", { name: "卡密兑换", exact: true }).click();
+  await expect(page.getByLabel("已兑换卡密")).toContainText("卡密 1");
+  await page
+    .getByLabel("卡密", { exact: true })
+    .fill("augenstern-second-fixture");
+  await page.getByRole("button", { name: "验证并开始使用" }).click();
+  await expect(
+    page.getByLabel("已兑换卡密").locator(".fk-setting-row"),
+  ).toHaveCount(2);
+  await expect(
+    page.getByLabel("已兑换卡密").locator(".fk-setting-row").last(),
+  ).toContainText("当前使用");
+  await page.getByRole("button", { name: "切换使用", exact: true }).click();
+  await expect(
+    page.getByLabel("已兑换卡密").locator(".fk-setting-row").first(),
+  ).toContainText("当前使用");
+  await page.getByRole("button", { name: /购买卡密/ }).click();
+  expect(await page.evaluate(() => window.__flowkeyShopOpened)).toBe(true);
   await page.getByRole("button", { name: "通用与关于", exact: true }).click();
   await expect(page.getByRole("dialog")).not.toContainText("GitHub");
   await expect(

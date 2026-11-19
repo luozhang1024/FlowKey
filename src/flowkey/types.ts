@@ -54,10 +54,16 @@ export interface Skill {
 export interface Snapshot {
   activated: boolean;
   models: string[];
+  cards?: CardEntry[];
   conversations: Conversation[];
   prompts: Prompt[];
   version: string;
   runtimeVersion: string;
+}
+export interface CardEntry {
+  id: string;
+  label: string;
+  selected: boolean;
 }
 export interface Usage {
   model: string;

@@ -63,11 +63,71 @@ fn decode(card: &str) -> Result<String, String> {
     Ok(atbash(payload))
 }
 fn key(state: &FlowState) -> Result<String, String> {
-    let data: Value = serde_json::from_slice(
-        &fs::read(state.root.join("credential.json")).map_err(|_| "请先输入卡密")?,
-    )
-    .map_err(|_| "凭据文件损坏，请重新输入卡密")?;
+    let store = credentials(state)?;
+    let data = selected_credential(&store)?;
     crate::secrets::unprotect(data["sealed"].as_str().ok_or("凭据文件损坏")?)
+}
+fn credentials(state: &FlowState) -> Result<Value, String> {
+    let path = state.root.join("credential.json");
+    if !path.exists() {
+        return Ok(json!({"selected":"","entries":[]}));
+    }
+    let data: Value = serde_json::from_slice(&fs::read(path).map_err(err)?)
+        .map_err(|_| "凭据文件损坏，请重新输入卡密")?;
+    if data["sealed"].is_string() {
+        return Ok(
+            json!({"selected":"legacy","entries":[{"id":"legacy","label":"卡密 1","sealed":data["sealed"],"models":data["models"]}]}),
+        );
+    }
+    if !data["entries"].is_array() {
+        return Err("凭据文件损坏".into());
+    }
+    Ok(data)
+}
+fn selected_credential(store: &Value) -> Result<&Value, String> {
+    store["entries"]
+        .as_array()
+        .and_then(|entries| {
+            entries
+                .iter()
+                .find(|entry| entry["id"] == store["selected"])
+        })
+        .ok_or_else(|| "请先输入卡密".into())
+}
+fn credential_view(store: &Value) -> Value {
+    let entries: Vec<_> = store["entries"].as_array().into_iter().flatten()
+        .map(|entry| json!({"id":entry["id"],"label":entry["label"],"selected":entry["id"] == store["selected"]})).collect();
+    json!({"models":selected_credential(store).map(|entry| entry["models"].clone()).unwrap_or(json!([])),"cards":entries})
+}
+fn save_credentials(state: &FlowState, store: &Value) -> Result<(), String> {
+    atomic(
+        &state.root.join("credential.json"),
+        &serde_json::to_vec(store).map_err(err)?,
+    )
+}
+
+#[tauri::command]
+async fn flow_card_select(state: tauri::State<'_, FlowState>, id: String) -> Result<Value, String> {
+    let _guard = state.mutation.lock().await;
+    if active(&state) {
+        return Err("请先停止当前任务再切换卡密".into());
+    }
+    let mut store = credentials(&state)?;
+    let entry = store["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .ok_or("卡密不存在")?;
+    crate::secrets::unprotect(entry["sealed"].as_str().ok_or("凭据文件损坏")?)?;
+    store["selected"] = json!(id);
+    save_credentials(&state, &store)?;
+    Ok(credential_view(&store))
+}
+
+#[tauri::command]
+fn flow_open_card_shop() -> Result<(), String> {
+    crate::browser::open("https://qmb3568-shop.cpolar.cn/")
 }
 fn active(state: &FlowState) -> bool {
     state.active.lock().unwrap().is_some()
@@ -105,13 +165,9 @@ async fn flow_snapshot(state: tauri::State<'_, FlowState>) -> Result<Value, Stri
         }
     }
     conversations.sort_by_key(|v| -v["updated"].as_i64().unwrap_or(0));
-    let models = fs::read(state.root.join("credential.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .map(|v| v["models"].clone())
-        .unwrap_or(json!([]));
+    let view = credential_view(&credentials(&state)?);
     Ok(
-        json!({"activated":key(&state).is_ok(),"models":models,"conversations":conversations,"prompts":prompts,"version":env!("CARGO_PKG_VERSION"),"runtimeVersion":runtime::VERSION}),
+        json!({"activated":key(&state).is_ok(),"models":view["models"],"cards":view["cards"],"conversations":conversations,"prompts":prompts,"version":env!("CARGO_PKG_VERSION"),"runtimeVersion":runtime::VERSION}),
     )
 }
 
@@ -165,12 +221,26 @@ async fn flow_activate(state: tauri::State<'_, FlowState>, card: String) -> Resu
         return Err("此卡密暂无可用模型，请联系服务提供方".into());
     }
     runtime::configure(&state)?;
-    atomic(
-        &state.root.join("credential.json"),
-        &serde_json::to_vec(&json!({"sealed":crate::secrets::protect(&secret)?,"models":models}))
-            .map_err(err)?,
-    )?;
-    Ok(json!({"models":models}))
+    let mut store = credentials(&state)?;
+    let entries = store["entries"].as_array_mut().unwrap();
+    let existing = entries.iter().position(|entry| {
+        entry["sealed"]
+            .as_str()
+            .and_then(|sealed| crate::secrets::unprotect(sealed).ok())
+            .as_deref()
+            == Some(secret.as_str())
+    });
+    let id = if let Some(index) = existing {
+        entries[index]["models"] = json!(models);
+        entries[index]["id"].as_str().unwrap().to_owned()
+    } else {
+        let id = uuid::Uuid::new_v4().to_string();
+        entries.push(json!({"id":id,"label":format!("卡密 {}",entries.len()+1),"sealed":crate::secrets::protect(&secret)?,"models":models}));
+        id
+    };
+    store["selected"] = json!(id);
+    save_credentials(&state, &store)?;
+    Ok(credential_view(&store))
 }
 
 #[tauri::command]
@@ -323,6 +393,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             flow_snapshot,
             flow_activate,
+            flow_card_select,
+            flow_open_card_shop,
             flow_save,
             flow_delete,
             flow_usage,
@@ -428,5 +500,24 @@ mod tests {
         assert!(!fs::read_to_string(state.root.join("credential.json"))
             .unwrap()
             .contains(secret));
+        let mut store = credentials(&state).unwrap();
+        assert_eq!(store["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(store["selected"], "legacy");
+        store["entries"].as_array_mut().unwrap().push(json!({
+            "id":"second","label":"卡密 2",
+            "sealed":crate::secrets::protect("second-secret").unwrap(),
+            "models":["gpt-6.1-sol"]
+        }));
+        store["selected"] = json!("second");
+        save_credentials(&state, &store).unwrap();
+        assert_eq!(key(&state).unwrap(), "second-secret");
+        let public = credential_view(&credentials(&state).unwrap());
+        assert_eq!(public["cards"].as_array().unwrap().len(), 2);
+        assert_eq!(public["models"], json!(["gpt-6.1-sol"]));
+        assert!(!public.to_string().contains("sealed"));
+        assert!(!public.to_string().contains("secret"));
+        store["selected"] = json!("legacy");
+        save_credentials(&state, &store).unwrap();
+        assert_eq!(key(&state).unwrap(), secret);
     }
 }

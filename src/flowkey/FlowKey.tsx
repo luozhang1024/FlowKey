@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirm, open, save as saveFile } from "@tauri-apps/plugin-dialog";
 import type {
   Conversation,
+  CardEntry,
   FlowEvent,
   Message,
   Prompt,
@@ -17,6 +18,8 @@ import type {
 } from "./types";
 
 const uid = () => crypto.randomUUID();
+const defaultModel = (models: string[]) =>
+  models.includes("gpt-6.1-sol") ? "gpt-6.1-sol" : models[0] || "";
 const native = () => "__TAURI_INTERNALS__" in window;
 const RobotScene = lazy(() => import("./RobotScene"));
 
@@ -392,7 +395,7 @@ export function FlowKey() {
       setSnapshot(data);
       setConversations(data.conversations);
       setPrompts(data.prompts);
-      setModel(data.models[0] || "");
+      setModel(defaultModel(data.models));
       setPhase(data.activated ? "chat" : "activate");
     } catch (e) {
       setBootError(String(e));
@@ -403,13 +406,18 @@ export function FlowKey() {
     setActivating(true);
     setError("");
     try {
-      const data = await invoke<{ models: string[] }>("flow_activate", {
-        card,
-      });
-      setSnapshot((prev) =>
-        prev ? { ...prev, activated: true, models: data.models } : prev,
+      const data = await invoke<{ models: string[]; cards: CardEntry[] }>(
+        "flow_activate",
+        {
+          card,
+        },
       );
-      setModel(data.models[0] || "");
+      setSnapshot((prev) =>
+        prev
+          ? { ...prev, activated: true, models: data.models, cards: data.cards }
+          : prev,
+      );
+      setModel(defaultModel(data.models));
       setCard("");
       setPhase("chat");
       setNotice("卡密验证成功，可以开始使用");
@@ -707,7 +715,17 @@ export function FlowKey() {
       >
         {activating ? "正在验证…" : "验证并开始使用"}
       </button>
-      <p>卡密由服务提供方发送。更换卡密不会合并原有额度。</p>
+      <p>兑换后保存在本机，可在下方列表切换。各卡密额度独立。</p>
+      <button
+        type="button"
+        onClick={() =>
+          void action(async () => {
+            await invoke("flow_open_card_shop");
+          })
+        }
+      >
+        购买卡密 · https://qmb3568-shop.cpolar.cn/
+      </button>
     </form>
   );
   const alert = (
@@ -1350,6 +1368,33 @@ export function FlowKey() {
                     已配置卡密 · 凭据保存在本机
                   </div>
                   {activationForm}
+                  <div className="fk-card-list" aria-label="已兑换卡密">
+                    {snapshot?.cards?.map((entry) => (
+                      <div className="fk-setting-row" key={entry.id}>
+                        <strong>{entry.label}</strong>
+                        <button
+                          disabled={
+                            busy || working || activating || entry.selected
+                          }
+                          onClick={() =>
+                            void action(async () => {
+                              const data = await invoke<{
+                                models: string[];
+                                cards: CardEntry[];
+                              }>("flow_card_select", { id: entry.id });
+                              setSnapshot((prev) =>
+                                prev ? { ...prev, ...data } : prev,
+                              );
+                              setModel(defaultModel(data.models));
+                              setNotice(`已切换到${entry.label}`);
+                            })
+                          }
+                        >
+                          {entry.selected ? "当前使用" : "切换使用"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </>
               )}
               {settings === "提示词管理" && (
