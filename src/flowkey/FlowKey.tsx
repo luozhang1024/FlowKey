@@ -1,4 +1,5 @@
 ﻿import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { RichText } from "./RichText";
 import { ChatComposer } from "./ChatComposer";
 import { legacySteps, WorkSummary, RunProgress } from "./WorkStep";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -175,77 +176,6 @@ function AttachedImage({ id }: { id: string }) {
     <img className="fk-attached-image" src={url} alt="图片附件" />
   ) : (
     <span>图片附件</span>
-  );
-}
-
-function RichText({ text }: { text: string }) {
-  return (
-    <>
-      {text
-        .replace(/\r\n?/g, "\n")
-        .split(/(```[\s\S]*?```)/g)
-        .map((part, i) => {
-          if (part.startsWith("```")) {
-            const code = part.slice(3, -3);
-            const split = code.indexOf("\n");
-            return (
-              <div className="fk-code" key={i}>
-                <header>
-                  {split >= 0 ? code.slice(0, split) : "代码"}
-                  <button
-                    onClick={() =>
-                      void navigator.clipboard.writeText(
-                        split >= 0 ? code.slice(split + 1) : code,
-                      )
-                    }
-                  >
-                    复制
-                  </button>
-                </header>
-                <pre>
-                  {(split >= 0 ? code.slice(split + 1) : code).replace(
-                    /\n$/,
-                    "",
-                  )}
-                </pre>
-              </div>
-            );
-          }
-          const prose = part.trim();
-          if (!prose) return null;
-          return (
-            <div className="fk-prose" key={i}>
-              {prose.split(/\n[ \t]*\n+/).map((paragraph, block) => (
-                <div className="fk-paragraph" key={block}>
-                  {paragraph.split("\n").map((line, j) => {
-                    const content = line
-                      .split(/(`[^`]+`|\*\*[^*]+\*\*)/g)
-                      .map((s, k) =>
-                        s.startsWith("`") ? (
-                          <code key={k}>{s.slice(1, -1)}</code>
-                        ) : s.startsWith("**") ? (
-                          <strong key={k}>{s.slice(2, -2)}</strong>
-                        ) : (
-                          s
-                        ),
-                      );
-                    return /^#{1,3} /.test(line) ? (
-                      <h3 key={j}>{line.replace(/^#+ /, "")}</h3>
-                    ) : (
-                      <div
-                        key={j}
-                        className={/^[-*] /.test(line) ? "fk-list-line" : ""}
-                      >
-                        {content}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          );
-        })}
-    </>
   );
 }
 
@@ -1052,6 +982,7 @@ export function FlowKey() {
                               <RichText
                                 key={`text-${part.id}`}
                                 text={part.text}
+                                cwd={current?.cwd || cwd}
                               />
                             ) : index > 0 &&
                               parts[index - 1].kind === "work" ? null : (
@@ -1077,7 +1008,10 @@ export function FlowKey() {
                             ),
                           )}
                           {m.content && !hasText && (
-                            <RichText text={m.content} />
+                            <RichText
+                              text={m.content}
+                              cwd={current?.cwd || cwd}
+                            />
                           )}
                           {running && !hasLiveStep && (
                             <RunProgress

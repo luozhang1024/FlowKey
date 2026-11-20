@@ -153,12 +153,16 @@ await context.addInitScript(() => {
         channel(args.onEvent, { kind: "status", text: "正在读取项目…" });
         channel(args.onEvent, {
           kind: "delta",
-          text: "已经梳理了项目结构。\n\n### 项目概览\n前端采用 React，桌面运行层采用 Rust。\n\n**建议下一步**\n- 先确认入口与模块边界\n- 再运行必要的验证\n\n```typescript\nconst workspace = 'FlowKey';\n```",
+          text: "已经梳理了项目结构。\n\n### 项目概览\n前端采用 React，桌面运行层采用 Rust。\n\n**建议下一步**\n- 先确认入口与模块边界\n- 再运行必要的验证\n\n```typescript\nconst workspace = 'FlowKey';\n```\n\n[打开小游戏](<D:/Test/My Game/index.html>)，或点击 `D:\\Test\\index.html:1`。",
         });
         return {
           threadId: "fixture-thread",
-          text: "已经梳理了项目结构。\n\n### 项目概览\n前端采用 React，桌面运行层采用 Rust。\n\n**建议下一步**\n- 先确认入口与模块边界\n- 再运行必要的验证\n\n```typescript\nconst workspace = 'FlowKey';\n```",
+          text: "已经梳理了项目结构。\n\n### 项目概览\n前端采用 React，桌面运行层采用 Rust。\n\n**建议下一步**\n- 先确认入口与模块边界\n- 再运行必要的验证\n\n```typescript\nconst workspace = 'FlowKey';\n```\n\n[打开小游戏](<D:/Test/My Game/index.html>)，或点击 `D:\\Test\\index.html:1`。",
         };
+      }
+      if (command === "flow_open_result") {
+        window.__flowkeyLastOpened = structuredClone(args);
+        return;
       }
       if (command === "flow_usage")
         return [
@@ -383,6 +387,16 @@ try {
   expect(
     await page.evaluate(() => window.__flowkeyLastRun.permissionMode),
   ).toBe("auto");
+  const resultLink = page.getByRole("link", { name: "打开小游戏" });
+  await expect(resultLink).toHaveCSS("color", "rgb(9, 105, 218)");
+  await resultLink.click();
+  expect(await page.evaluate(() => window.__flowkeyLastOpened.target)).toBe(
+    "D:/Test/My Game/index.html",
+  );
+  await page.getByRole("link", { name: "D:\\Test\\index.html:1" }).click();
+  expect(await page.evaluate(() => window.__flowkeyLastOpened.target)).toBe(
+    "D:\\Test\\index.html:1",
+  );
   await page.screenshot({ path: `${output}/conversation.png` });
   await page.reload();
   await page
@@ -390,6 +404,7 @@ try {
     .click();
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
   await expect(page.getByText("已运行命令", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "打开小游戏" })).toBeVisible();
   await expect(
     page.getByText("docs/项目概览.md", { exact: true }),
   ).toBeVisible();

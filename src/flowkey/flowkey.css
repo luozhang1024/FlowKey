@@ -440,6 +440,21 @@ button.fk-primary:hover:not(:disabled) {
 .fk-prose {
   white-space: normal;
 }
+.fk-result-link {
+  color: #0969da;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fk-result-link:hover,
+.fk-result-link:focus-visible {
+  text-decoration: underline;
+}
+.fk-link-error {
+  display: block;
+  color: #b42318;
+  font-size: 12px;
+}
 .fk-paragraph + .fk-paragraph {
   margin-top: 10px;
 }

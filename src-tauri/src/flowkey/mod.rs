@@ -1,5 +1,6 @@
 //! FlowKey desktop application: private runtime, credentials and local conversations.
 mod images;
+mod links;
 mod runtime;
 mod sessions;
 mod skills;
@@ -399,6 +400,7 @@ pub fn run() {
             flow_delete,
             flow_usage,
             flow_attachment,
+            links::flow_open_result,
             images::flow_image_import,
             images::flow_image_paste,
             images::flow_image_read,
