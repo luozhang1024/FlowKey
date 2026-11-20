@@ -61,6 +61,8 @@ export interface Snapshot {
   runtimeVersion: string;
 }
 export interface CardEntry {
+  quota?: string | null;
+  image?: number;
   id: string;
   label: string;
   selected: boolean;

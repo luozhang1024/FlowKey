@@ -53,15 +53,59 @@ fn atbash(text: &str) -> String {
         })
         .collect()
 }
-fn decode(card: &str) -> Result<String, String> {
-    let payload = card
-        .trim()
-        .strip_prefix("augenstern-")
-        .ok_or("卡密格式不正确，请检查后重试")?;
+struct DecodedCard {
+    secret: String,
+    label: String,
+    quota: Option<String>,
+    prefix: String,
+}
+fn parse_card(card: &str) -> Result<DecodedCard, String> {
+    let card = card.trim();
+    if card.len() > 8192 {
+        return Err("卡密内容无效".into());
+    }
+    let (prefix, label, quota, payload) = if let Some(payload) = card.strip_prefix("augenstern-") {
+        (
+            "augenstern-".to_owned(),
+            "旧版卡密".to_owned(),
+            None,
+            payload,
+        )
+    } else {
+        let parts: Vec<_> = card.splitn(4, '_').collect();
+        if parts.len() != 4
+            || parts[..3].iter().any(|part| {
+                part.is_empty()
+                    || part.chars().any(char::is_whitespace)
+                    || part.chars().any(char::is_control)
+            })
+        {
+            return Err("卡密格式不正确，应为网站名称_分组名称_额度_加密内容".into());
+        }
+        let amount = parts[2].parse::<f64>().map_err(|_| "卡密额度格式不正确")?;
+        if !amount.is_finite() || amount < 0.0 {
+            return Err("卡密额度格式不正确".into());
+        }
+        (
+            format!("{}_{}_{}_", parts[0], parts[1], parts[2]),
+            format!("{}_{}", parts[0], parts[1]),
+            Some(parts[2].to_owned()),
+            parts[3],
+        )
+    };
     if payload.len() < 4 || payload.len() > 4096 || !payload.bytes().all(|c| c.is_ascii_graphic()) {
         return Err("卡密内容无效".into());
     }
-    Ok(atbash(payload))
+    Ok(DecodedCard {
+        secret: atbash(payload),
+        label,
+        quota,
+        prefix,
+    })
+}
+#[cfg(test)]
+fn decode(card: &str) -> Result<String, String> {
+    Ok(parse_card(card)?.secret)
 }
 fn key(state: &FlowState) -> Result<String, String> {
     let store = credentials(state)?;
@@ -97,7 +141,7 @@ fn selected_credential(store: &Value) -> Result<&Value, String> {
 }
 fn credential_view(store: &Value) -> Value {
     let entries: Vec<_> = store["entries"].as_array().into_iter().flatten()
-        .map(|entry| json!({"id":entry["id"],"label":entry["label"],"selected":entry["id"] == store["selected"]})).collect();
+        .map(|entry| json!({"id":entry["id"],"label":entry["label"],"selected":entry["id"] == store["selected"],"quota":entry["quota"],"image":entry["image"].as_u64().filter(|n| (1..=6).contains(n)).unwrap_or(1)})).collect();
     json!({"models":selected_credential(store).map(|entry| entry["models"].clone()).unwrap_or(json!([])),"cards":entries})
 }
 fn save_credentials(state: &FlowState, store: &Value) -> Result<(), String> {
@@ -122,6 +166,47 @@ async fn flow_card_select(state: tauri::State<'_, FlowState>, id: String) -> Res
         .ok_or("卡密不存在")?;
     crate::secrets::unprotect(entry["sealed"].as_str().ok_or("凭据文件损坏")?)?;
     store["selected"] = json!(id);
+    save_credentials(&state, &store)?;
+    Ok(credential_view(&store))
+}
+
+#[tauri::command]
+async fn flow_card_read(state: tauri::State<'_, FlowState>, id: String) -> Result<String, String> {
+    let _guard = state.mutation.lock().await;
+    let store = credentials(&state)?;
+    let entry = store["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .ok_or("卡密不存在")?;
+    let secret = crate::secrets::unprotect(entry["sealed"].as_str().ok_or("凭据文件损坏")?)?;
+    Ok(format!(
+        "{}{}",
+        entry["prefix"].as_str().unwrap_or("augenstern-"),
+        atbash(&secret)
+    ))
+}
+fn remove_card(store: &mut Value, id: &str) -> Result<(), String> {
+    let entries = store["entries"].as_array_mut().unwrap();
+    let index = entries
+        .iter()
+        .position(|entry| entry["id"] == id)
+        .ok_or("卡密不存在")?;
+    entries.remove(index);
+    if store["selected"] == id {
+        store["selected"] = store["entries"][0]["id"].as_str().unwrap_or("").into();
+    }
+    Ok(())
+}
+#[tauri::command]
+async fn flow_card_delete(state: tauri::State<'_, FlowState>, id: String) -> Result<Value, String> {
+    let _guard = state.mutation.lock().await;
+    if active(&state) {
+        return Err("请先停止当前任务再删除卡密".into());
+    }
+    let mut store = credentials(&state)?;
+    remove_card(&mut store, &id)?;
     save_credentials(&state, &store)?;
     Ok(credential_view(&store))
 }
@@ -173,12 +258,33 @@ async fn flow_snapshot(state: tauri::State<'_, FlowState>) -> Result<Value, Stri
 }
 
 #[tauri::command]
-async fn flow_activate(state: tauri::State<'_, FlowState>, card: String) -> Result<Value, String> {
+async fn flow_activate(
+    state: tauri::State<'_, FlowState>,
+    card: String,
+    id: Option<String>,
+    image: Option<u8>,
+) -> Result<Value, String> {
     let _guard = state.mutation.lock().await;
     if active(&state) {
         return Err("请先停止当前任务再更换卡密".into());
     }
-    let secret = decode(&card)?;
+    let parsed = parse_card(&card)?;
+    let secret = &parsed.secret;
+    let image = image.unwrap_or(1);
+    if !(1..=6).contains(&image) {
+        return Err("卡面图片无效".into());
+    }
+    let mut store = credentials(&state)?;
+    if let Some(id) = &id {
+        if !store["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == *id)
+        {
+            return Err("卡密不存在".into());
+        }
+    }
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -222,26 +328,48 @@ async fn flow_activate(state: tauri::State<'_, FlowState>, card: String) -> Resu
         return Err("此卡密暂无可用模型，请联系服务提供方".into());
     }
     runtime::configure(&state)?;
-    let mut store = credentials(&state)?;
+    store_card(&mut store, parsed, id, image, models)?;
+    save_credentials(&state, &store)?;
+    Ok(credential_view(&store))
+}
+
+fn store_card(
+    store: &mut Value,
+    parsed: DecodedCard,
+    id: Option<String>,
+    image: u8,
+    models: Vec<String>,
+) -> Result<(), String> {
     let entries = store["entries"].as_array_mut().unwrap();
     let existing = entries.iter().position(|entry| {
         entry["sealed"]
             .as_str()
             .and_then(|sealed| crate::secrets::unprotect(sealed).ok())
             .as_deref()
-            == Some(secret.as_str())
+            == Some(parsed.secret.as_str())
     });
-    let id = if let Some(index) = existing {
-        entries[index]["models"] = json!(models);
-        entries[index]["id"].as_str().unwrap().to_owned()
+    if let (Some(id), Some(index)) = (&id, existing) {
+        if entries[index]["id"] != *id {
+            return Err("此卡密已添加，请直接选择对应卡片".into());
+        }
+    }
+    let target = id
+        .as_ref()
+        .and_then(|id| entries.iter().position(|entry| entry["id"] == *id))
+        .or(existing);
+    let entry_id = target
+        .map(|index| entries[index]["id"].as_str().unwrap().to_owned())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let entry = json!({"id":entry_id,"label":parsed.label,"quota":parsed.quota,"prefix":parsed.prefix,"image":image,"sealed":crate::secrets::protect(&parsed.secret)?,"models":models});
+    if let Some(index) = target {
+        entries[index] = entry;
     } else {
-        let id = uuid::Uuid::new_v4().to_string();
-        entries.push(json!({"id":id,"label":format!("卡密 {}",entries.len()+1),"sealed":crate::secrets::protect(&secret)?,"models":models}));
-        id
-    };
-    store["selected"] = json!(id);
-    save_credentials(&state, &store)?;
-    Ok(credential_view(&store))
+        entries.push(entry);
+    }
+    if id.is_none() {
+        store["selected"] = json!(entry_id);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -395,6 +523,8 @@ pub fn run() {
             flow_snapshot,
             flow_activate,
             flow_card_select,
+            flow_card_read,
+            flow_card_delete,
             flow_open_card_shop,
             flow_save,
             flow_delete,
@@ -435,6 +565,89 @@ mod tests {
         );
         assert!(decode("sk-raw-key-not-a-card").is_err());
         assert!(decode("augenstern-\naaaaaaa").is_err());
+    }
+
+    #[test]
+    fn named_cards_parse_metadata_without_decoding_the_prefix() {
+        let parsed = parse_card(" 网站名称_专业组_100.50_hp-zY19A_xyz ").unwrap();
+        assert_eq!(parsed.label, "网站名称_专业组");
+        assert_eq!(parsed.quota.as_deref(), Some("100.50"));
+        assert_eq!(parsed.secret, "sk-aB19Z_cba");
+        assert_eq!(
+            format!("{}{}", parsed.prefix, atbash(&parsed.secret)),
+            "网站名称_专业组_100.50_hp-zY19A_xyz"
+        );
+        for invalid in [
+            "网站__10_abcd",
+            "网站_组_NaN_abcd",
+            "网站_组_-1_abcd",
+            "网站_组_10_abc\ndef",
+            "网站_组_10_",
+            "网站_组_abcd",
+        ] {
+            assert!(parse_card(invalid).is_err());
+        }
+    }
+    #[test]
+    fn card_updates_deduplicate_keep_selection_and_remove_safely() {
+        let mut store = json!({"selected":"", "entries":[]});
+        let models = vec!["gpt-test".to_owned()];
+        store_card(
+            &mut store,
+            parse_card("网站_一组_10_hp-first").unwrap(),
+            None,
+            2,
+            models.clone(),
+        )
+        .unwrap();
+        let first = store["selected"].as_str().unwrap().to_owned();
+        store_card(
+            &mut store,
+            parse_card("网站_二组_20_hp-second").unwrap(),
+            None,
+            6,
+            models.clone(),
+        )
+        .unwrap();
+        let second = store["selected"].as_str().unwrap().to_owned();
+        store_card(
+            &mut store,
+            parse_card("网站_一组_30_hp-updated").unwrap(),
+            Some(first.clone()),
+            3,
+            models.clone(),
+        )
+        .unwrap();
+        assert_eq!(store["selected"], second);
+        assert_eq!(store["entries"][0]["quota"], "30");
+        assert_eq!(store["entries"][0]["image"], 3);
+        let unchanged = store.clone();
+        assert!(store_card(
+            &mut store,
+            parse_card("网站_二组_20_hp-second").unwrap(),
+            Some(first.clone()),
+            1,
+            models.clone()
+        )
+        .is_err());
+        assert_eq!(store, unchanged);
+        store_card(
+            &mut store,
+            parse_card("网站_二组_20_hp-second").unwrap(),
+            None,
+            6,
+            models,
+        )
+        .unwrap();
+        assert_eq!(store["entries"].as_array().unwrap().len(), 2);
+        let view = credential_view(&store).to_string();
+        assert!(!view.contains("sealed") && !view.contains("prefix") && !view.contains("second"));
+        assert!(remove_card(&mut store, "missing").is_err());
+        remove_card(&mut store, &second).unwrap();
+        assert_eq!(store["selected"], first);
+        remove_card(&mut store, &first).unwrap();
+        assert_eq!(store["selected"], "");
+        assert_eq!(credential_view(&store)["models"], json!([]));
     }
 
     pub(super) fn fixture() -> FlowState {

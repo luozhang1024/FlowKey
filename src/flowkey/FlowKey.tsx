@@ -18,6 +18,14 @@ import type {
   Usage,
 } from "./types";
 
+const cardImages = [
+  new URL("../../image/1.png", import.meta.url).href,
+  new URL("../../image/2.png", import.meta.url).href,
+  new URL("../../image/3.png", import.meta.url).href,
+  new URL("../../image/4.png", import.meta.url).href,
+  new URL("../../image/5.png", import.meta.url).href,
+  new URL("../../image/6.png", import.meta.url).href,
+];
 const uid = () => crypto.randomUUID();
 const defaultModel = (models: string[]) =>
   models.includes("gpt-6.1-sol") ? "gpt-6.1-sol" : models[0] || "";
@@ -102,6 +110,11 @@ function Mark({ small = false }: { small?: boolean }) {
 }
 function Icon({ name }: { name: string }) {
   const paths: Record<string, React.ReactNode> = {
+    shop: (
+      <>
+        <path d="M3 9h18l-2-6H5L3 9ZM5 9v12h14V9M9 21v-7h6v7" />
+      </>
+    ),
     plus: <path d="M12 5v14M5 12h14" />,
     search: (
       <>
@@ -237,6 +250,22 @@ export function FlowKey() {
   const [approval, setApproval] = useState<FlowEvent | null>(null),
     [card, setCard] = useState(""),
     [activating, setActivating] = useState(false);
+  const [cardEditor, setCardEditor] = useState(false),
+    [editingCard, setEditingCard] = useState<string | null>(null),
+    [cardImage, setCardImage] = useState(1),
+    [showCard, setShowCard] = useState(false);
+  function closeCardEditor() {
+    setCardEditor(false);
+    setEditingCard(null);
+    setCard("");
+    setShowCard(false);
+  }
+  function applyCards(data: { models: string[]; cards: CardEntry[] }) {
+    setSnapshot((prev) =>
+      prev ? { ...prev, ...data, activated: !!data.cards.length } : prev,
+    );
+    setModel(defaultModel(data.models));
+  }
   const [usage, setUsage] = useState<Usage[]>([]),
     [days, setDays] = useState(7),
     [skills, setSkills] = useState<Skill[]>([]),
@@ -298,6 +327,7 @@ export function FlowKey() {
       }
       if (event.key === "Escape") {
         setSettings("");
+        closeCardEditor();
       }
     };
     window.addEventListener("keydown", keydown);
@@ -340,15 +370,12 @@ export function FlowKey() {
         "flow_activate",
         {
           card,
+          id: editingCard,
+          image: cardImage,
         },
       );
-      setSnapshot((prev) =>
-        prev
-          ? { ...prev, activated: true, models: data.models, cards: data.cards }
-          : prev,
-      );
-      setModel(defaultModel(data.models));
-      setCard("");
+      applyCards(data);
+      closeCardEditor();
       setPhase("chat");
       setNotice("卡密验证成功，可以开始使用");
     } catch (e) {
@@ -633,29 +660,46 @@ export function FlowKey() {
       <input
         id="flow-card"
         autoComplete="off"
-        type="password"
+        type={showCard ? "text" : "password"}
+        spellCheck={false}
         placeholder="粘贴你收到的卡密"
         value={card}
         onChange={(e) => setCard(e.target.value)}
-        disabled={activating || busy}
+        disabled={activating || busy || working}
       />
+      <button type="button" onClick={() => setShowCard(!showCard)}>
+        {showCard ? "隐藏卡密" : "查看卡密"}
+      </button>
+      <fieldset
+        className="fk-card-images"
+        disabled={activating || busy || working}
+      >
+        <legend>选择卡面</legend>
+        {cardImages.map((src, index) => (
+          <button
+            type="button"
+            key={src}
+            aria-label={`卡面 ${index + 1}`}
+            aria-pressed={cardImage === index + 1}
+            onClick={() => setCardImage(index + 1)}
+          >
+            <img src={src} alt="" />
+            {cardImage === index + 1 && <Icon name="check" />}
+          </button>
+        ))}
+      </fieldset>
       <button
         className="fk-primary"
-        disabled={!card.trim() || activating || busy}
+        disabled={!card.trim() || activating || busy || working}
       >
-        {activating ? "正在验证…" : "验证并开始使用"}
+        {activating ? "正在验证…" : editingCard ? "保存更新" : "验证并开始使用"}
       </button>
-      <p>兑换后保存在本机，可在下方列表切换。各卡密额度独立。</p>
-      <button
-        type="button"
-        onClick={() =>
-          void action(async () => {
-            await invoke("flow_open_card_shop");
-          })
-        }
-      >
-        购买卡密 · https://qmb3568-shop.cpolar.cn/
-      </button>
+      <p>卡密加密保存在本机，各卡密额度独立。</p>
+      {cardEditor && (
+        <button type="button" disabled={activating} onClick={closeCardEditor}>
+          取消
+        </button>
+      )}
     </form>
   );
   const alert = (
@@ -751,6 +795,17 @@ export function FlowKey() {
               <>
                 {alert}
                 {activationForm}
+                <button
+                  className="fk-shop"
+                  onClick={() =>
+                    void action(async () => {
+                      await invoke("flow_open_card_shop");
+                    })
+                  }
+                >
+                  <Icon name="shop" />
+                  购买卡密
+                </button>
               </>
             )}
             <footer>FlowKey · 你的本机 AI 工作助手</footer>
@@ -771,6 +826,17 @@ export function FlowKey() {
                   <Icon name="panel" />
                 </button>
               </div>
+              <button
+                className="fk-shop"
+                onClick={() =>
+                  void action(async () => {
+                    await invoke("flow_open_card_shop");
+                  })
+                }
+              >
+                <Icon name="shop" />
+                购买卡密
+              </button>
               <button className="fk-new" onClick={fresh} disabled={busy}>
                 <Icon name="plus" />
                 新建对话<span>Ctrl N</span>
@@ -1193,7 +1259,10 @@ export function FlowKey() {
         <div
           className="fk-modal-backdrop"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setSettings("");
+            if (e.target === e.currentTarget) {
+              setSettings("");
+              closeCardEditor();
+            }
           }}
         >
           <section
@@ -1204,6 +1273,15 @@ export function FlowKey() {
           >
             <nav>
               <h2>设置</h2>
+              <button
+                onClick={() =>
+                  void action(async () => {
+                    await invoke("flow_open_card_shop");
+                  })
+                }
+              >
+                购买卡密
+              </button>
               {[
                 "使用统计",
                 "卡密兑换",
@@ -1215,6 +1293,7 @@ export function FlowKey() {
                   key={s}
                   className={settings === s ? "active" : ""}
                   onClick={() => {
+                    closeCardEditor();
                     setSettings(s);
                     setError("");
                     setNotice("");
@@ -1234,7 +1313,10 @@ export function FlowKey() {
                 <button
                   className="fk-icon"
                   aria-label="关闭设置"
-                  onClick={() => setSettings("")}
+                  onClick={() => {
+                    setSettings("");
+                    closeCardEditor();
+                  }}
                 >
                   <Icon name="close" />
                 </button>
@@ -1297,16 +1379,39 @@ export function FlowKey() {
               )}
               {settings === "卡密兑换" && (
                 <>
-                  <div className="fk-configured">
-                    <Icon name="check" />
-                    已配置卡密 · 凭据保存在本机
+                  <div className="fk-settings-toolbar">
+                    <p className="fk-note">
+                      选择一张卡片开始使用，卡密加密保存在本机。
+                    </p>
+                    <button
+                      className="fk-icon"
+                      aria-label="添加卡密"
+                      disabled={busy || working || activating}
+                      onClick={() => {
+                        closeCardEditor();
+                        setCardImage(((snapshot?.cards?.length || 0) % 6) + 1);
+                        setCardEditor(true);
+                      }}
+                    >
+                      <Icon name="plus" />
+                    </button>
                   </div>
-                  {activationForm}
+                  {cardEditor && (
+                    <div className="fk-editor">
+                      <h3>{editingCard ? "编辑卡密" : "添加卡密"}</h3>
+                      {activationForm}
+                    </div>
+                  )}
                   <div className="fk-card-list" aria-label="已兑换卡密">
                     {snapshot?.cards?.map((entry) => (
-                      <div className="fk-setting-row" key={entry.id}>
-                        <strong>{entry.label}</strong>
+                      <article
+                        className={`fk-credit-card ${entry.selected ? "selected" : ""}`}
+                        key={entry.id}
+                      >
                         <button
+                          className="fk-card-select"
+                          aria-label={`使用 ${entry.label}`}
+                          aria-pressed={entry.selected}
                           disabled={
                             busy || working || activating || entry.selected
                           }
@@ -1316,19 +1421,82 @@ export function FlowKey() {
                                 models: string[];
                                 cards: CardEntry[];
                               }>("flow_card_select", { id: entry.id });
-                              setSnapshot((prev) =>
-                                prev ? { ...prev, ...data } : prev,
-                              );
-                              setModel(defaultModel(data.models));
+                              applyCards(data);
                               setNotice(`已切换到${entry.label}`);
                             })
                           }
                         >
-                          {entry.selected ? "当前使用" : "切换使用"}
+                          <img
+                            src={
+                              cardImages[(entry.image || 1) - 1] ||
+                              cardImages[0]
+                            }
+                            alt=""
+                          />
+                          <span className="fk-card-check">
+                            {entry.selected && <Icon name="check" />}
+                          </span>
+                          <strong>{entry.label}</strong>
+                          <small>
+                            {entry.quota != null
+                              ? `额度 ${entry.quota}`
+                              : "额度未提供"}
+                          </small>
                         </button>
-                      </div>
+                        <div className="fk-card-actions">
+                          <span>
+                            {entry.selected ? "当前使用" : "点击卡片切换"}
+                          </span>
+                          <button
+                            disabled={busy || working || activating}
+                            onClick={() =>
+                              void action(async () => {
+                                const value = await invoke<string>(
+                                  "flow_card_read",
+                                  { id: entry.id },
+                                );
+                                setEditingCard(entry.id);
+                                setCard(value);
+                                setCardImage(entry.image || 1);
+                                setShowCard(false);
+                                setCardEditor(true);
+                              })
+                            }
+                          >
+                            编辑
+                          </button>
+                          <button
+                            disabled={busy || working || activating}
+                            onClick={() =>
+                              void action(async () => {
+                                if (
+                                  !(await confirm(
+                                    `从本机删除“${entry.label}”？删除后可重新添加。`,
+                                    { title: "删除卡密", kind: "warning" },
+                                  ))
+                                )
+                                  return;
+                                const data = await invoke<{
+                                  models: string[];
+                                  cards: CardEntry[];
+                                }>("flow_card_delete", { id: entry.id });
+                                applyCards(data);
+                                closeCardEditor();
+                                if (!data.cards.length) {
+                                  setSettings("");
+                                  setPhase("activate");
+                                }
+                                setNotice("卡密已删除");
+                              })
+                            }
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </article>
                     ))}
                   </div>
+                  <p className="fk-note">卡面额度来自卡密，仅表示初始额度。</p>
                 </>
               )}
               {settings === "提示词管理" && (

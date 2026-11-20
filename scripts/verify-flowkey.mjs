@@ -62,15 +62,21 @@ await context.addInitScript(() => {
         if (args.card === "bad") throw "卡密格式不正确，请检查后重试";
         snapshot.activated = true;
         snapshot.cards ??= [];
-        snapshot.cards.forEach((card) => (card.selected = false));
-        const existing = snapshot.cards.find((card) => card.id === args.card);
-        if (existing) existing.selected = true;
-        else
-          snapshot.cards.push({
-            id: args.card,
-            label: `卡密 ${snapshot.cards.length + 1}`,
-            selected: true,
-          });
+        if (!args.id) snapshot.cards.forEach((card) => (card.selected = false));
+        const parts = args.card.split("_");
+        const existing = snapshot.cards.find(
+          (card) => card.id === args.id || card.value === args.card,
+        );
+        const entry = {
+          id: existing?.id || args.card,
+          value: args.card,
+          label: parts.length >= 4 ? `${parts[0]}_${parts[1]}` : "卡密 1",
+          quota: parts.length >= 4 ? parts[2] : null,
+          image: args.image || 1,
+          selected: args.id ? existing.selected : true,
+        };
+        if (existing) Object.assign(existing, entry);
+        else snapshot.cards.push(entry);
         sessionStorage.setItem("flowkey-fixture", JSON.stringify(snapshot));
         return { models: snapshot.models, cards: snapshot.cards };
       }
@@ -78,6 +84,22 @@ await context.addInitScript(() => {
         snapshot.cards.forEach((card) => (card.selected = card.id === args.id));
         sessionStorage.setItem("flowkey-fixture", JSON.stringify(snapshot));
         return { models: snapshot.models, cards: snapshot.cards };
+      }
+      if (command === "flow_card_read")
+        return snapshot.cards.find((card) => card.id === args.id).value;
+      if (command === "flow_card_delete") {
+        const wasSelected = snapshot.cards.find(
+          (card) => card.id === args.id,
+        )?.selected;
+        snapshot.cards = snapshot.cards.filter((card) => card.id !== args.id);
+        if (wasSelected && snapshot.cards.length)
+          snapshot.cards[0].selected = true;
+        snapshot.activated = !!snapshot.cards.length;
+        sessionStorage.setItem("flowkey-fixture", JSON.stringify(snapshot));
+        return {
+          models: snapshot.activated ? snapshot.models : [],
+          cards: snapshot.cards,
+        };
       }
       if (command === "flow_open_card_shop") {
         window.__flowkeyShopOpened = true;
@@ -423,23 +445,73 @@ try {
   await page.getByRole("button", { name: "Skill 市场", exact: true }).click();
   await expect(page.getByRole("button", { name: "导入 ZIP" })).toBeVisible();
   await page.getByRole("button", { name: "卡密兑换", exact: true }).click();
-  await expect(page.getByLabel("已兑换卡密")).toContainText("卡密 1");
+  const cards = page.getByLabel("已兑换卡密").locator(".fk-credit-card");
+  await expect(cards).toHaveCount(1);
+  await page.getByRole("button", { name: "添加卡密", exact: true }).click();
   await page
     .getByLabel("卡密", { exact: true })
-    .fill("augenstern-second-fixture");
+    .fill("FlowKey_专业组_100_hp-second-fixture");
+  await page.getByRole("button", { name: "卡面 6", exact: true }).click();
   await page.getByRole("button", { name: "验证并开始使用" }).click();
+  await expect(cards).toHaveCount(2);
+  await expect(cards.last()).toContainText("FlowKey_专业组");
+  await expect(cards.last()).toContainText("额度 100");
   await expect(
-    page.getByLabel("已兑换卡密").locator(".fk-setting-row"),
-  ).toHaveCount(2);
+    cards.last().getByRole("button", { name: "使用 FlowKey_专业组" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await cards
+    .first()
+    .getByRole("button", { name: /^使用 / })
+    .click();
+  await expect(cards.first()).toContainText("当前使用");
+  await cards.last().getByRole("button", { name: "编辑", exact: true }).click();
+  await expect(page.getByLabel("卡密", { exact: true })).toHaveAttribute(
+    "type",
+    "password",
+  );
+  await page.getByRole("button", { name: "查看卡密", exact: true }).click();
+  await expect(page.getByLabel("卡密", { exact: true })).toHaveValue(
+    "FlowKey_专业组_100_hp-second-fixture",
+  );
   await expect(
-    page.getByLabel("已兑换卡密").locator(".fk-setting-row").last(),
-  ).toContainText("当前使用");
-  await page.getByRole("button", { name: "切换使用", exact: true }).click();
+    page.getByRole("button", { name: "卡面 6", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("卡密", { exact: true }).fill("bad");
+  await page.getByRole("button", { name: "保存更新", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "卡密格式不正确",
+  );
+  await expect(cards.last()).toContainText("额度 100");
+  await page
+    .getByLabel("卡密", { exact: true })
+    .fill("FlowKey_专业组_200_hp-updated-fixture");
+  await page.getByRole("button", { name: "卡面 3", exact: true }).click();
+  await page.getByRole("button", { name: "保存更新", exact: true }).click();
+  await expect(cards).toHaveCount(2);
+  await expect(cards.last()).toContainText("额度 200");
+  await page.screenshot({ path: `${output}/cards.png` });
+  await page.reload();
+  await page.getByRole("button", { name: "FlowKey 设置", exact: true }).click();
+  await page.getByRole("button", { name: "卡密兑换", exact: true }).click();
+  await expect(cards.last()).toContainText("额度 200");
+  await cards.last().getByRole("button", { name: "编辑", exact: true }).click();
   await expect(
-    page.getByLabel("已兑换卡密").locator(".fk-setting-row").first(),
-  ).toContainText("当前使用");
-  await page.getByRole("button", { name: /购买卡密/ }).click();
+    page.getByRole("button", { name: "卡面 3", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await cards.last().getByRole("button", { name: "删除", exact: true }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("当前使用");
+  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+  await expect(page.locator(".fk-sidebar > button").first()).toHaveText(
+    "购买卡密",
+  );
+  await page.getByRole("button", { name: "购买卡密", exact: true }).click();
   expect(await page.evaluate(() => window.__flowkeyShopOpened)).toBe(true);
+  await expect(page.locator("body")).not.toContainText(
+    "qmb3568-shop.cpolar.cn",
+  );
+  await page.getByRole("button", { name: "FlowKey 设置", exact: true }).click();
   await page.getByRole("button", { name: "通用与关于", exact: true }).click();
   await expect(page.getByRole("dialog")).not.toContainText("GitHub");
   await expect(
