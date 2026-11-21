@@ -26,7 +26,7 @@ await context.addInitScript(() => {
     sessionStorage.getItem("flowkey-fixture") || "null",
   ) || {
     activated: false,
-    models: ["gpt-5.4", "gpt-6.1-sol"],
+    models: [],
     cards: [],
     conversations: [],
     prompts: [],
@@ -61,6 +61,7 @@ await context.addInitScript(() => {
       if (command === "flow_activate") {
         if (args.card === "bad") throw "卡密格式不正确，请检查后重试";
         snapshot.activated = true;
+        snapshot.models = ["gpt-5.4", "gpt-6.1-sol"];
         snapshot.cards ??= [];
         if (!args.id) snapshot.cards.forEach((card) => (card.selected = false));
         const parts = args.card.split("_");
@@ -213,7 +214,17 @@ await context.addInitScript(() => {
         window.__flowkeyUpdateOpened = command;
         return;
       }
-      if (command === "plugin:dialog|open") return null;
+      if (command === "flow_file_import")
+        return {
+          id: args.path.endsWith(".js") ? "file-js" : "file-md",
+          name: args.path.split(/[\\/]/).at(-1),
+          size: 120,
+        };
+      if (command === "plugin:dialog|open") {
+        const path = sessionStorage.getItem("next-file");
+        sessionStorage.removeItem("next-file");
+        return path;
+      }
       if (command === "plugin:dialog|message")
         return sessionStorage.getItem("decline-permission") ? "Cancel" : "Ok";
       return null;
@@ -232,14 +243,17 @@ page.on("request", (request) => {
 try {
   await page.goto("http://127.0.0.1:1435");
   await expect(
-    page.getByRole("heading", { name: "让想法，变成现实。" }),
+    page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
   ).toBeVisible();
-  await expect(page.locator(".fk-robot-scene.is-ready canvas")).toBeVisible();
-  await expect(page.locator(".fk-robot-scene canvas")).toHaveCSS(
-    "opacity",
-    "1",
-  );
-  await page.screenshot({ path: `${output}/activation.png` });
+  await expect(
+    page.getByRole("button", { name: "兑换卡密", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: `${output}/home-without-card.png` });
+  await page.getByRole("button", { name: "兑换卡密", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "添加卡密", exact: true }),
+  ).toBeVisible();
+  await page.screenshot({ path: `${output}/card-dialog.png` });
   await page.getByLabel("卡密", { exact: true }).fill("bad");
   await page.getByRole("button", { name: "验证并开始使用" }).click();
   await expect(page.getByRole("alert")).toContainText("卡密格式不正确");
@@ -251,6 +265,7 @@ try {
     page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "关闭提示" }).click();
+  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "模型与推理强度" }),
   ).toContainText("gpt-6.1-sol");
@@ -262,6 +277,45 @@ try {
   await expect(page.locator(".fk-welcome-copy")).toHaveCSS("opacity", "1");
   await expect(page.locator(".fk-suggestions")).toHaveCSS("opacity", "1");
   await page.screenshot({ path: `${output}/home.png` });
+  await page.getByLabel("输入消息").fill("保持我的草稿");
+  for (const name of ["example.js", "说明.md"]) {
+    await page.evaluate(
+      (name) => sessionStorage.setItem("next-file", `D:/Test/${name}`),
+      name,
+    );
+    await page.getByRole("button", { name: "添加文件", exact: true }).click();
+    await expect(page.getByRole("group", { name: "待发送文件" })).toContainText(
+      name,
+    );
+    await expect(page.getByLabel("输入消息")).toHaveValue("保持我的草稿");
+  }
+  await page
+    .getByRole("button", { name: "移除文件 example.js", exact: true })
+    .click();
+  await expect(
+    page.getByRole("group", { name: "待发送文件" }),
+  ).not.toContainText("example.js");
+  await page.screenshot({ path: `${output}/file-attachments.png` });
+  await page.getByLabel("输入消息").fill("");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  expect(await page.evaluate(() => window.__flowkeyLastRun.files)).toEqual([
+    "file-md",
+  ]);
+  expect(await page.evaluate(() => window.__flowkeyLastRun.text)).toBe(
+    "请查看这些文件。",
+  );
+  await expect(page.locator(".fk-message .fk-file-chip")).toContainText(
+    "说明.md",
+  );
+  await page.reload();
+  await page
+    .getByRole("button", { name: "请查看这些文件。", exact: true })
+    .click();
+  await expect(page.locator(".fk-message .fk-file-chip")).toContainText(
+    "说明.md",
+  );
+  await page.getByRole("button", { name: /新建对话/ }).click();
   await page.getByRole("button", { name: "添加文件", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "选择提示词", exact: true }),
@@ -447,13 +501,19 @@ try {
   await page.getByRole("button", { name: "卡密兑换", exact: true }).click();
   const cards = page.getByLabel("已兑换卡密").locator(".fk-credit-card");
   await expect(cards).toHaveCount(1);
+  const singleCardWidth = (await cards.first().boundingBox()).width;
+  await page.screenshot({ path: `${output}/single-card.png` });
   await page.getByRole("button", { name: "添加卡密", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "添加卡密", exact: true }),
+  ).toBeVisible();
   await page
     .getByLabel("卡密", { exact: true })
     .fill("FlowKey_专业组_100_hp-second-fixture");
   await page.getByRole("button", { name: "卡面 6", exact: true }).click();
   await page.getByRole("button", { name: "验证并开始使用" }).click();
   await expect(cards).toHaveCount(2);
+  expect((await cards.first().boundingBox()).width).toBe(singleCardWidth);
   await expect(cards.last()).toContainText("FlowKey_专业组");
   await expect(cards.last()).toContainText("额度 100");
   await expect(
@@ -481,7 +541,9 @@ try {
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
     "卡密格式不正确",
   );
-  await expect(cards.last()).toContainText("额度 100");
+  await expect(page.locator(".fk-credit-card").last()).toContainText(
+    "额度 100",
+  );
   await page
     .getByLabel("卡密", { exact: true })
     .fill("FlowKey_专业组_200_hp-updated-fixture");
@@ -575,6 +637,20 @@ try {
   await page.getByLabel("输入消息").fill("没有 WebGL 也能正常聊天");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await page.getByRole("button", { name: "FlowKey 设置" }).click();
+  await page.getByRole("button", { name: "卡密兑换", exact: true }).click();
+  await page.getByRole("button", { name: "删除", exact: true }).click();
+  await expect(
+    page.getByText("还没有卡密，点击右上角加号添加。", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+  await page.getByRole("button", { name: /新建对话/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "兑换卡密", exact: true }),
+  ).toBeVisible();
   expect(externalRequests).toEqual([]);
   console.log(
     JSON.stringify({

@@ -18,7 +18,13 @@ export interface WorkStep {
 }
 export type ReplyPart =
   { kind: "text"; id: string; text: string } | { kind: "work"; step: WorkStep };
+export interface FileAttachment {
+  id: string;
+  name: string;
+  size: number;
+}
 export interface Message {
+  files?: FileAttachment[];
   role: "user" | "assistant";
   content: string;
   images?: string[];

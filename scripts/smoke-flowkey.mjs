@@ -60,7 +60,7 @@ try {
     )
     .toBe(true);
   await expect(
-    page.getByRole("heading", { name: "让想法，变成现实。" }),
+    page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
   ).toBeVisible({ timeout: 90000 });
   await page.screenshot({ path: join(output, "native-activation.png") });
   const snapshot = await page.evaluate(() =>
@@ -73,6 +73,7 @@ try {
     JSON.parse(await readFile("package.json", "utf8")).version
   )
     throw new Error("Wrong native version");
+  await page.getByRole("button", { name: "兑换卡密", exact: true }).click();
   await page.getByLabel("卡密", { exact: true }).fill("invalid");
   await page.getByRole("button", { name: "验证并开始使用" }).click();
   await expect(page.getByRole("alert")).toContainText("卡密格式不正确");

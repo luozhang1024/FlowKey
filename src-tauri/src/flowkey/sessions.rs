@@ -13,6 +13,8 @@ pub struct Run {
     text: String,
     #[serde(default)]
     images: Vec<String>,
+    #[serde(default)]
+    files: Vec<String>,
     instructions: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,
     #[serde(default)]
@@ -162,8 +164,9 @@ pub async fn flow_run(
     {
         let _guard = state.mutation.lock().await;
         if !valid_id(&run.id)
-            || (run.text.trim().is_empty() && run.images.is_empty())
+            || (run.text.trim().is_empty() && run.images.is_empty() && run.files.is_empty())
             || run.images.len() > 4
+            || run.files.len() > 8
             || run.text.len() > 200000
             || run.model.len() > 200
             || run.instructions.as_ref().is_some_and(|s| s.len() > 100000)
@@ -202,7 +205,9 @@ async fn execute(
     }
     let cwd = fs::canonicalize(cwd).map_err(err)?;
     let (approval_policy, sandbox, sandbox_policy) = run.permission_mode.policies(&cwd);
-    let mut input = vec![json!({"type":"text","text":run.text,"text_elements":[]})];
+    let mut input = vec![
+        json!({"type":"text","text":files::input(state, &run.text, &run.files)?,"text_elements":[]}),
+    ];
     for id in &run.images {
         input.push(json!({"type":"localImage","path":images::path(state, id)?}));
     }
@@ -479,6 +484,7 @@ mod tests {
             cwd: Some(state.root.join("workspace").to_string_lossy().into()),
             text: "Write the test file using exec_command".into(),
             images: vec!["fixture-image".into()],
+            files: vec![],
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
             permission_mode: PermissionMode::Ask,
@@ -537,6 +543,7 @@ mod tests {
             cwd: run.cwd.clone(),
             text: "Continue the previous task".into(),
             images: vec![],
+            files: vec![],
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
             permission_mode: PermissionMode::Ask,
@@ -574,6 +581,7 @@ mod tests {
                 cwd: run.cwd.clone(),
                 text: "Reply after changing permission mode".into(),
                 images: vec![],
+                files: vec![],
                 instructions: None,
                 reasoning_effort: Some(ReasoningEffort::High),
                 permission_mode,
@@ -598,6 +606,7 @@ mod tests {
             cwd: run.cwd.clone(),
             text: "Cancel before generation".into(),
             images: vec![],
+            files: vec![],
             instructions: None,
             reasoning_effort: Some(ReasoningEffort::High),
             permission_mode: PermissionMode::Ask,

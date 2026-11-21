@@ -1,4 +1,5 @@
 //! FlowKey desktop application: private runtime, credentials and local conversations.
+mod files;
 mod images;
 mod links;
 mod runtime;
@@ -410,21 +411,6 @@ fn flow_usage(state: tauri::State<'_, FlowState>, days: u32) -> Result<Value, St
 }
 
 #[tauri::command]
-fn flow_attachment(path: String) -> Result<String, String> {
-    use std::io::Read;
-    let mut bytes = vec![];
-    fs::File::open(path)
-        .map_err(|_| "无法读取选择的文件")?
-        .take(256 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(err)?;
-    if bytes.len() > 256 * 1024 {
-        return Err("附件超过 256 KiB，请选择较小的文本文件".into());
-    }
-    String::from_utf8(bytes).map_err(|_| "目前仅支持 UTF-8 文本文件".into())
-}
-
-#[tauri::command]
 fn flow_prompt_file(
     state: tauri::State<'_, FlowState>,
     path: String,
@@ -529,7 +515,7 @@ pub fn run() {
             flow_save,
             flow_delete,
             flow_usage,
-            flow_attachment,
+            files::flow_file_import,
             links::flow_open_result,
             images::flow_image_import,
             images::flow_image_paste,

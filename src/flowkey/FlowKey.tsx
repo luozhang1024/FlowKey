@@ -8,6 +8,7 @@ import { confirm, open, save as saveFile } from "@tauri-apps/plugin-dialog";
 import type {
   Conversation,
   CardEntry,
+  FileAttachment,
   FlowEvent,
   Message,
   Prompt,
@@ -193,7 +194,7 @@ function AttachedImage({ id }: { id: string }) {
 }
 
 export function FlowKey() {
-  const [phase, setPhase] = useState<"boot" | "activate" | "chat">("boot");
+  const [phase, setPhase] = useState<"boot" | "chat">("boot");
   const [progress, setProgress] = useState(0),
     [bootText, setBootText] = useState("检查运行组件"),
     [bootError, setBootError] = useState("");
@@ -239,6 +240,7 @@ export function FlowKey() {
       () => localStorage.getItem("flowkey-instruction") || "",
     );
   const [images, setImages] = useState<string[]>([]);
+  const [files, setFiles] = useState<FileAttachment[]>([]);
   const [release, setRelease] = useState<{
     available: boolean;
     version: string;
@@ -326,13 +328,13 @@ export function FlowKey() {
         fresh();
       }
       if (event.key === "Escape") {
-        setSettings("");
-        closeCardEditor();
+        if (cardEditor) closeCardEditor();
+        else setSettings("");
       }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [busy, phase]);
+  }, [busy, phase, cardEditor]);
   async function initialize() {
     setBootError("");
     setPhase("boot");
@@ -356,7 +358,7 @@ export function FlowKey() {
       setConversations(data.conversations);
       setPrompts(data.prompts);
       setModel(defaultModel(data.models));
-      setPhase(data.activated ? "chat" : "activate");
+      setPhase("chat");
     } catch (e) {
       setBootError(String(e));
     }
@@ -411,6 +413,7 @@ export function FlowKey() {
     setStatus("");
     setCwd("");
     setImages([]);
+    setFiles([]);
   }
   async function chooseFolder() {
     const result = await open({
@@ -428,8 +431,15 @@ export function FlowKey() {
     }
   }
   async function send() {
-    if (busy || working || (!draft.trim() && !images.length) || !model) return;
-    const text = draft.trim() || "请查看这些图片。";
+    if (busy || working || phase === "boot") return;
+    if (!snapshot?.activated) {
+      setSettings("卡密兑换");
+      setCardEditor(true);
+      return;
+    }
+    if ((!draft.trim() && !images.length && !files.length) || !model) return;
+    const text =
+      draft.trim() || (files.length ? "请查看这些文件。" : "请查看这些图片。");
     let c: Conversation = current
       ? { ...current, messages: [...current.messages] }
       : {
@@ -448,7 +458,7 @@ export function FlowKey() {
       updated: Date.now(),
       messages: [
         ...c.messages,
-        { role: "user", content: text, images },
+        { role: "user", content: text, images, files },
         {
           role: "assistant",
           content: "",
@@ -464,6 +474,7 @@ export function FlowKey() {
     setDraft("");
     setError("");
     setImages([]);
+    setFiles([]);
     setStatus("正在启动任务…");
     const id = uid();
     const mutate = (fn: (c: Conversation, m: Message) => void) => {
@@ -531,6 +542,7 @@ export function FlowKey() {
             cwd: c.cwd || null,
             text,
             images,
+            files: files.map((file) => file.id),
             instructions: c.instructions || null,
             reasoningEffort: effort,
             permissionMode: permission,
@@ -644,8 +656,9 @@ export function FlowKey() {
         setImages((v) => [...v, id]);
         return;
       }
-      const text = await invoke<string>("flow_attachment", { path });
-      setDraft((v) => v + `\n\n文件：${path}\n\`\`\`\n${text}\n\`\`\`\n`);
+      if (files.length >= 8) throw new Error("每次最多添加 8 个文件");
+      const file = await invoke<FileAttachment>("flow_file_import", { path });
+      setFiles((items) => [...items, file]);
     }
   }
   const activationForm = (
@@ -659,6 +672,7 @@ export function FlowKey() {
       <label htmlFor="flow-card">卡密</label>
       <input
         id="flow-card"
+        autoFocus
         autoComplete="off"
         type={showCard ? "text" : "password"}
         spellCheck={false}
@@ -743,486 +757,478 @@ export function FlowKey() {
           ))}
         </div>
       </div>
-      {phase !== "chat" ? (
-        <main className="fk-onboarding">
-          <div className="fk-onboarding-art">
-            <RobotStage onboarding />
-          </div>
-          <div className="fk-onboarding-card">
-            <Mark />
-            <span className="fk-eyebrow">YOUR IDEAS, IN FLOW.</span>
-            <h1>
-              {phase === "boot" ? "准备就绪，开始心流。" : "让想法，变成现实。"}
-            </h1>
-            <p className="fk-subtitle">
-              {phase === "boot"
-                ? "正在为你准备本机 AI 工作助手"
-                : "输入卡密，开启你的 FlowKey 工作空间"}
-            </p>
-            {phase === "boot" ? (
-              <>
-                <div
-                  className="fk-progress"
-                  role="progressbar"
-                  aria-valuenow={progress}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  <i style={{ width: `${progress}%` }} />
-                </div>
-                <div className="fk-progress-label">
-                  <span>{bootText}</span>
-                  <span>{progress}%</span>
-                </div>
-                <p className="fk-note">
-                  离线准备运行组件，无需安装 Node.js 或配置环境。
-                </p>
-                {bootError && (
-                  <div className="fk-alert error" role="alert">
-                    {bootError}
-                  </div>
-                )}
-                {bootError && (
-                  <button
-                    className="fk-primary"
-                    onClick={() => void initialize()}
+      <div
+        className="fk-workspace"
+        inert={!!settings || cardEditor || undefined}
+      >
+        {sidebar && (
+          <aside className="fk-sidebar">
+            <div className="fk-side-brand">
+              <Mark small />
+              <strong>FlowKey</strong>
+              <button
+                className="fk-icon"
+                aria-label="收起侧栏"
+                onClick={() => setSidebar(false)}
+              >
+                <Icon name="panel" />
+              </button>
+            </div>
+            <button
+              className="fk-shop"
+              onClick={() =>
+                void action(async () => {
+                  await invoke("flow_open_card_shop");
+                })
+              }
+            >
+              <Icon name="shop" />
+              购买卡密
+            </button>
+            <button className="fk-new" onClick={fresh} disabled={busy}>
+              <Icon name="plus" />
+              新建对话<span>Ctrl N</span>
+            </button>
+            <label className="fk-search">
+              <Icon name="search" />
+              <input
+                aria-label="搜索对话"
+                placeholder="搜索对话"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <div className="fk-history">
+              <p className="fk-section-label">对话记录</p>
+              {conversations
+                .filter((c) =>
+                  (c.title + " " + c.messages.map((m) => m.content).join(" "))
+                    .toLowerCase()
+                    .includes(query.toLowerCase()),
+                )
+                .map((c) => (
+                  <div
+                    key={c.id}
+                    className={`fk-history-row ${selected === c.id ? "selected" : ""}`}
                   >
-                    重新检查
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
-                {alert}
-                {activationForm}
-                <button
-                  className="fk-shop"
-                  onClick={() =>
-                    void action(async () => {
-                      await invoke("flow_open_card_shop");
-                    })
-                  }
-                >
-                  <Icon name="shop" />
-                  购买卡密
-                </button>
-              </>
-            )}
-            <footer>FlowKey · 你的本机 AI 工作助手</footer>
-          </div>
-        </main>
-      ) : (
-        <div className="fk-workspace">
-          {sidebar && (
-            <aside className="fk-sidebar">
-              <div className="fk-side-brand">
-                <Mark small />
-                <strong>FlowKey</strong>
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        setSelected(c.id);
+                        setModel(c.model);
+                        setCwd(c.cwd);
+                        if (c.reasoningEffort) setEffort(c.reasoningEffort);
+                        setError("");
+                      }}
+                      title={c.title}
+                    >
+                      {c.title}
+                    </button>
+                    <div>
+                      <button
+                        aria-label={`重命名 ${c.title}`}
+                        onClick={() => void action(() => rename(c))}
+                        disabled={busy}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        aria-label={`删除 ${c.title}`}
+                        onClick={() => void action(() => remove(c))}
+                        disabled={busy}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              {!conversations.length && (
+                <p className="fk-empty-history">
+                  你的灵感与工作，
+                  <br />
+                  从第一条对话开始。
+                </p>
+              )}
+            </div>
+            <button
+              className="fk-settings-button"
+              onClick={() => {
+                setSettings("使用统计");
+                setError("");
+                setNotice("");
+              }}
+            >
+              <Icon name="settings" />
+              <strong>FlowKey</strong>
+              <span>设置</span>
+            </button>
+          </aside>
+        )}
+        <main className="fk-main">
+          <header className="fk-chat-header">
+            <div>
+              {!sidebar && (
                 <button
                   className="fk-icon"
-                  aria-label="收起侧栏"
-                  onClick={() => setSidebar(false)}
+                  aria-label="展开侧栏"
+                  onClick={() => setSidebar(true)}
                 >
                   <Icon name="panel" />
                 </button>
-              </div>
-              <button
-                className="fk-shop"
-                onClick={() =>
-                  void action(async () => {
-                    await invoke("flow_open_card_shop");
-                  })
-                }
-              >
-                <Icon name="shop" />
-                购买卡密
-              </button>
-              <button className="fk-new" onClick={fresh} disabled={busy}>
-                <Icon name="plus" />
-                新建对话<span>Ctrl N</span>
-              </button>
-              <label className="fk-search">
-                <Icon name="search" />
-                <input
-                  aria-label="搜索对话"
-                  placeholder="搜索对话"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </label>
-              <div className="fk-history">
-                <p className="fk-section-label">对话记录</p>
-                {conversations
-                  .filter((c) =>
-                    (c.title + " " + c.messages.map((m) => m.content).join(" "))
-                      .toLowerCase()
-                      .includes(query.toLowerCase()),
-                  )
-                  .map((c) => (
-                    <div
-                      key={c.id}
-                      className={`fk-history-row ${selected === c.id ? "selected" : ""}`}
-                    >
-                      <button
-                        disabled={busy}
-                        onClick={() => {
-                          setSelected(c.id);
-                          setModel(c.model);
-                          setCwd(c.cwd);
-                          if (c.reasoningEffort) setEffort(c.reasoningEffort);
-                          setError("");
-                        }}
-                        title={c.title}
-                      >
-                        {c.title}
+              )}
+              <span className="fk-chat-title">
+                {current?.title || "新对话"}
+              </span>
+            </div>
+            <button
+              className="fk-folder"
+              disabled={busy}
+              onClick={() => void action(chooseFolder)}
+              title={current?.cwd || cwd || "选择工作文件夹"}
+            >
+              <Icon name="folder" />
+              <span>
+                {(current?.cwd || cwd).split(/[\\/]/).filter(Boolean).at(-1) ||
+                  "选择工作文件夹"}
+              </span>
+            </button>
+          </header>
+          <div className="fk-scroll">
+            <div
+              className={`fk-transcript ${current?.messages.length ? "" : "welcome"}`}
+            >
+              {!current?.messages.length ? (
+                <section className="fk-welcome">
+                  <div className="fk-welcome-hero">
+                    <div className="fk-welcome-copy">
+                      <span className="fk-eyebrow">
+                        A LITTLE SPARK. A NEW FLOW.
+                      </span>
+                      <h1>今天，我们一起完成什么？</h1>
+                      <p>
+                        把灵感交给对话，
+                        <br />
+                        让下一步，自然发生。
+                      </p>
+                      <div className="fk-capabilities">
+                        <span>01 / 对话</span>
+                        <span>02 / 创作</span>
+                        <span>03 / 文件协作</span>
+                      </div>
+                    </div>
+                    <RobotStage />
+                  </div>
+                  <div className="fk-suggestions">
+                    {[
+                      {
+                        title: "梳理项目",
+                        text: "帮我梳理这个项目的结构与运行方式",
+                        icon: "folder",
+                      },
+                      {
+                        title: "写点东西",
+                        text: "帮我起草一份清晰的工作计划",
+                        icon: "plus",
+                      },
+                      {
+                        title: "处理文件",
+                        text: "帮我分析工作文件夹里的文件，并提出整理建议",
+                        icon: "attach",
+                      },
+                    ].map((s) => (
+                      <button key={s.title} onClick={() => setDraft(s.text)}>
+                        <Icon name={s.icon} />
+                        <strong>{s.title}</strong>
+                        <span>{s.text}</span>
                       </button>
-                      <div>
-                        <button
-                          aria-label={`重命名 ${c.title}`}
-                          onClick={() => void action(() => rename(c))}
-                          disabled={busy}
-                        >
-                          ✎
-                        </button>
-                        <button
-                          aria-label={`删除 ${c.title}`}
-                          onClick={() => void action(() => remove(c))}
-                          disabled={busy}
-                        >
-                          ×
-                        </button>
+                    ))}
+                  </div>
+                </section>
+              ) : (
+                current.messages.map((m, i) => {
+                  const parts =
+                    m.parts ??
+                    legacySteps(m.tools || []).map((step) => ({
+                      kind: "work" as const,
+                      step,
+                    }));
+                  const running = m.status === "running";
+                  const hasLiveStep = parts.some(
+                    (part) =>
+                      part.kind === "work" && part.step.status === "running",
+                  );
+                  const hasText = parts.some((part) => part.kind === "text");
+                  return (
+                    <article key={i} className={`fk-message ${m.role}`}>
+                      <div className="fk-message-label">
+                        {m.role === "assistant" ? (
+                          <>
+                            <Mark small />
+                            <strong>FlowKey</strong>
+                          </>
+                        ) : (
+                          "你"
+                        )}
                       </div>
-                    </div>
-                  ))}
-                {!conversations.length && (
-                  <p className="fk-empty-history">
-                    你的灵感与工作，
-                    <br />
-                    从第一条对话开始。
-                  </p>
-                )}
-              </div>
-              <button
-                className="fk-settings-button"
-                onClick={() => {
-                  setSettings("使用统计");
-                  setError("");
-                  setNotice("");
-                }}
-              >
-                <Icon name="settings" />
-                <strong>FlowKey</strong>
-                <span>设置</span>
-              </button>
-            </aside>
-          )}
-          <main className="fk-main">
-            <header className="fk-chat-header">
-              <div>
-                {!sidebar && (
-                  <button
-                    className="fk-icon"
-                    aria-label="展开侧栏"
-                    onClick={() => setSidebar(true)}
-                  >
-                    <Icon name="panel" />
-                  </button>
-                )}
-                <span className="fk-chat-title">
-                  {current?.title || "新对话"}
-                </span>
-              </div>
-              <button
-                className="fk-folder"
-                disabled={busy}
-                onClick={() => void action(chooseFolder)}
-                title={current?.cwd || cwd || "选择工作文件夹"}
-              >
-                <Icon name="folder" />
-                <span>
-                  {(current?.cwd || cwd)
-                    .split(/[\\/]/)
-                    .filter(Boolean)
-                    .at(-1) || "选择工作文件夹"}
-                </span>
-              </button>
-            </header>
-            <div className="fk-scroll">
-              <div
-                className={`fk-transcript ${current?.messages.length ? "" : "welcome"}`}
-              >
-                {!current?.messages.length ? (
-                  <section className="fk-welcome">
-                    <div className="fk-welcome-hero">
-                      <div className="fk-welcome-copy">
-                        <span className="fk-eyebrow">
-                          A LITTLE SPARK. A NEW FLOW.
-                        </span>
-                        <h1>今天，我们一起完成什么？</h1>
-                        <p>
-                          把灵感交给对话，
-                          <br />
-                          让下一步，自然发生。
-                        </p>
-                        <div className="fk-capabilities">
-                          <span>01 / 对话</span>
-                          <span>02 / 创作</span>
-                          <span>03 / 文件协作</span>
-                        </div>
-                      </div>
-                      <RobotStage />
-                    </div>
-                    <div className="fk-suggestions">
-                      {[
-                        {
-                          title: "梳理项目",
-                          text: "帮我梳理这个项目的结构与运行方式",
-                          icon: "folder",
-                        },
-                        {
-                          title: "写点东西",
-                          text: "帮我起草一份清晰的工作计划",
-                          icon: "plus",
-                        },
-                        {
-                          title: "处理文件",
-                          text: "帮我分析工作文件夹里的文件，并提出整理建议",
-                          icon: "attach",
-                        },
-                      ].map((s) => (
-                        <button key={s.title} onClick={() => setDraft(s.text)}>
-                          <Icon name={s.icon} />
-                          <strong>{s.title}</strong>
-                          <span>{s.text}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                ) : (
-                  current.messages.map((m, i) => {
-                    const parts =
-                      m.parts ??
-                      legacySteps(m.tools || []).map((step) => ({
-                        kind: "work" as const,
-                        step,
-                      }));
-                    const running = m.status === "running";
-                    const hasLiveStep = parts.some(
-                      (part) =>
-                        part.kind === "work" && part.step.status === "running",
-                    );
-                    const hasText = parts.some((part) => part.kind === "text");
-                    return (
-                      <article key={i} className={`fk-message ${m.role}`}>
-                        <div className="fk-message-label">
-                          {m.role === "assistant" ? (
-                            <>
-                              <Mark small />
-                              <strong>FlowKey</strong>
-                            </>
-                          ) : (
-                            "你"
+                      <div className="fk-message-body">
+                        {m.role === "assistant" &&
+                          !running &&
+                          m.startedAt &&
+                          m.finishedAt && (
+                            <div className="fk-work-duration">
+                              用时{" "}
+                              {Math.max(
+                                1,
+                                Math.round((m.finishedAt - m.startedAt) / 1000),
+                              )}{" "}
+                              秒
+                            </div>
                           )}
-                        </div>
-                        <div className="fk-message-body">
-                          {m.role === "assistant" &&
-                            !running &&
-                            m.startedAt &&
-                            m.finishedAt && (
-                              <div className="fk-work-duration">
-                                用时{" "}
-                                {Math.max(
-                                  1,
-                                  Math.round(
-                                    (m.finishedAt - m.startedAt) / 1000,
-                                  ),
-                                )}{" "}
-                                秒
-                              </div>
-                            )}
-                          {m.images?.map((id) => (
-                            <AttachedImage key={id} id={id} />
-                          ))}
-                          {parts.map((part, index) =>
-                            part.kind === "text" ? (
-                              <RichText
-                                key={`text-${part.id}`}
-                                text={part.text}
-                                cwd={current?.cwd || cwd}
-                              />
-                            ) : index > 0 &&
-                              parts[index - 1].kind === "work" ? null : (
-                              <WorkSummary
-                                key={`work-${part.step.id}`}
-                                steps={parts
-                                  .slice(
-                                    index,
-                                    parts.findIndex(
-                                      (p, j) => j > index && p.kind === "text",
-                                    ) < 0
-                                      ? parts.length
-                                      : parts.findIndex(
-                                          (p, j) =>
-                                            j > index && p.kind === "text",
-                                        ),
-                                  )
-                                  .flatMap((p) =>
-                                    p.kind === "work" ? [p.step] : [],
-                                  )}
-                                active={running}
-                              />
-                            ),
-                          )}
-                          {m.content && !hasText && (
+                        {m.files?.map((file) => (
+                          <div className="fk-file-chip" key={file.id}>
+                            <Icon name="attach" />
+                            <span>
+                              {file.name}
+                              <small>{Math.ceil(file.size / 1024)} KB</small>
+                            </span>
+                          </div>
+                        ))}
+                        {m.images?.map((id) => (
+                          <AttachedImage key={id} id={id} />
+                        ))}
+                        {parts.map((part, index) =>
+                          part.kind === "text" ? (
                             <RichText
-                              text={m.content}
+                              key={`text-${part.id}`}
+                              text={part.text}
                               cwd={current?.cwd || cwd}
                             />
-                          )}
-                          {running && !hasLiveStep && (
-                            <RunProgress
-                              startedAt={m.startedAt}
-                              text={
-                                approval
-                                  ? "等待你确认操作…"
-                                  : status || "正在思考…"
-                              }
+                          ) : index > 0 &&
+                            parts[index - 1].kind === "work" ? null : (
+                            <WorkSummary
+                              key={`work-${part.step.id}`}
+                              steps={parts
+                                .slice(
+                                  index,
+                                  parts.findIndex(
+                                    (p, j) => j > index && p.kind === "text",
+                                  ) < 0
+                                    ? parts.length
+                                    : parts.findIndex(
+                                        (p, j) =>
+                                          j > index && p.kind === "text",
+                                      ),
+                                )
+                                .flatMap((p) =>
+                                  p.kind === "work" ? [p.step] : [],
+                                )}
+                              active={running}
                             />
+                          ),
+                        )}
+                        {m.content && !hasText && (
+                          <RichText
+                            text={m.content}
+                            cwd={current?.cwd || cwd}
+                          />
+                        )}
+                        {running && !hasLiveStep && (
+                          <RunProgress
+                            startedAt={m.startedAt}
+                            text={
+                              approval
+                                ? "等待你确认操作…"
+                                : status || "正在思考…"
+                            }
+                          />
+                        )}
+                        {m.role === "assistant" &&
+                          !m.content &&
+                          !parts.length &&
+                          !m.diff &&
+                          m.status === "completed" && (
+                            <span className="fk-note">
+                              本次任务没有返回文本回复。
+                            </span>
                           )}
-                          {m.role === "assistant" &&
-                            !m.content &&
-                            !parts.length &&
-                            !m.diff &&
-                            m.status === "completed" && (
-                              <span className="fk-note">
-                                本次任务没有返回文本回复。
-                              </span>
-                            )}
-                          {m.diff && (
-                            <details className="fk-tools">
-                              <summary>查看文件改动</summary>
-                              <pre>{m.diff}</pre>
-                            </details>
-                          )}
-                          {m.status === "interrupted" && (
-                            <small className="fk-interrupted">任务已中断</small>
-                          )}
-                          {m.content && m.role === "assistant" && (
-                            <button
-                              className="fk-copy"
-                              aria-label="复制回复"
-                              onClick={() =>
-                                void navigator.clipboard.writeText(m.content)
-                              }
-                            >
-                              <Icon name="copy" />
-                            </button>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })
-                )}
-                <div ref={bottom} />
-              </div>
-            </div>
-            <div className="fk-composer-wrap">
-              {alert}
-              {approval && (
-                <div
-                  className="fk-approval"
-                  role="alertdialog"
-                  aria-label="操作授权"
-                >
-                  <strong>需要你确认：{approval.operation}</strong>
-                  <pre>{operationText(approval.detail || "")}</pre>
-                  <div>
-                    <button
-                      onClick={() =>
-                        void action(async () => {
-                          await invoke("flow_control", {
-                            message: { id: approval.id, allow: false },
-                          });
-                          setApproval(null);
-                        })
-                      }
-                    >
-                      拒绝
-                    </button>
-                    <button
-                      className="fk-primary"
-                      onClick={() =>
-                        void action(async () => {
-                          await invoke("flow_control", {
-                            message: { id: approval.id, allow: true },
-                          });
-                          setApproval(null);
-                        })
-                      }
-                    >
-                      仅允许这一次
-                    </button>
-                  </div>
-                </div>
+                        {m.diff && (
+                          <details className="fk-tools">
+                            <summary>查看文件改动</summary>
+                            <pre>{m.diff}</pre>
+                          </details>
+                        )}
+                        {m.status === "interrupted" && (
+                          <small className="fk-interrupted">任务已中断</small>
+                        )}
+                        {m.content && m.role === "assistant" && (
+                          <button
+                            className="fk-copy"
+                            aria-label="复制回复"
+                            onClick={() =>
+                              void navigator.clipboard.writeText(m.content)
+                            }
+                          >
+                            <Icon name="copy" />
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })
               )}
-              <ChatComposer
-                draft={draft}
-                busy={busy}
-                locked={working}
-                model={model}
-                models={snapshot?.models || []}
-                effort={effort}
-                permission={permission}
-                onPermission={(value) =>
-                  void action(() => changePermission(value))
-                }
-                hasImages={!!images.length}
-                onPaste={(event) => {
-                  const items = Array.from(event.clipboardData.items || [])
-                    .filter((item) => item.type.startsWith("image/"))
-                    .map((item) => item.getAsFile())
-                    .filter((file): file is File => !!file);
-                  const files = items.length
-                    ? items
-                    : Array.from(event.clipboardData.files || []).filter(
-                        (file) => file.type.startsWith("image/"),
-                      );
-                  if (!files.length) return;
-                  event.preventDefault();
-                  void action(async () => {
-                    if (images.length + files.length > 4)
-                      throw new Error("每次最多添加 4 张图片");
-                    const ids: string[] = [];
-                    for (const file of files) {
-                      if (file.size > 10 * 1024 * 1024)
-                        throw new Error("单张图片不能超过 10 MiB");
-                      const data = await new Promise<string>(
-                        (resolve, reject) => {
-                          const reader = new FileReader();
-                          reader.onload = () => resolve(String(reader.result));
-                          reader.onerror = reject;
-                          reader.readAsDataURL(file);
-                        },
-                      );
-                      ids.push(
-                        await invoke<string>("flow_image_paste", { data }),
-                      );
+              <div ref={bottom} />
+            </div>
+          </div>
+          <div className="fk-composer-wrap">
+            {!settings && alert}
+            {approval && (
+              <div
+                className="fk-approval"
+                role="alertdialog"
+                aria-label="操作授权"
+              >
+                <strong>需要你确认：{approval.operation}</strong>
+                <pre>{operationText(approval.detail || "")}</pre>
+                <div>
+                  <button
+                    onClick={() =>
+                      void action(async () => {
+                        await invoke("flow_control", {
+                          message: { id: approval.id, allow: false },
+                        });
+                        setApproval(null);
+                      })
                     }
-                    setImages((v) => [...v, ...ids]);
-                  });
-                }}
-                onDraft={setDraft}
-                onModel={setModel}
-                onEffort={setEffort}
-                onSend={() => void send()}
-                onStop={() =>
-                  void invoke("flow_control", {
-                    message: { type: "cancel" },
-                  }).catch((e) => setError(String(e)))
-                }
-                onAttach={() => void action(attach)}
-                attachments={
-                  !!images.length && (
+                  >
+                    拒绝
+                  </button>
+                  <button
+                    className="fk-primary"
+                    onClick={() =>
+                      void action(async () => {
+                        await invoke("flow_control", {
+                          message: { id: approval.id, allow: true },
+                        });
+                        setApproval(null);
+                      })
+                    }
+                  >
+                    仅允许这一次
+                  </button>
+                </div>
+              </div>
+            )}
+            {phase === "boot" && (
+              <div className="fk-home-notice" role="status">
+                {bootText} · {progress}%
+              </div>
+            )}
+            {bootError && (
+              <div className="fk-alert error" role="alert">
+                {bootError}
+                <button onClick={() => void initialize()}>重新检查</button>
+              </div>
+            )}
+            {phase === "chat" && !snapshot?.activated && (
+              <div className="fk-home-notice">
+                添加卡密后即可开始对话，你也可以先浏览主页和设置。
+                <button
+                  onClick={() => {
+                    setSettings("卡密兑换");
+                    setCardEditor(true);
+                  }}
+                >
+                  兑换卡密
+                </button>
+              </div>
+            )}
+            <ChatComposer
+              draft={draft}
+              busy={busy}
+              locked={working || phase === "boot"}
+              model={model}
+              models={snapshot?.models || []}
+              effort={effort}
+              permission={permission}
+              onPermission={(value) =>
+                void action(() => changePermission(value))
+              }
+              hasImages={!!images.length || !!files.length}
+              onPaste={(event) => {
+                const items = Array.from(event.clipboardData.items || [])
+                  .filter((item) => item.type.startsWith("image/"))
+                  .map((item) => item.getAsFile())
+                  .filter((file): file is File => !!file);
+                const files = items.length
+                  ? items
+                  : Array.from(event.clipboardData.files || []).filter((file) =>
+                      file.type.startsWith("image/"),
+                    );
+                if (!files.length) return;
+                event.preventDefault();
+                void action(async () => {
+                  if (images.length + files.length > 4)
+                    throw new Error("每次最多添加 4 张图片");
+                  const ids: string[] = [];
+                  for (const file of files) {
+                    if (file.size > 10 * 1024 * 1024)
+                      throw new Error("单张图片不能超过 10 MiB");
+                    const data = await new Promise<string>(
+                      (resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(String(reader.result));
+                        reader.onerror = reject;
+                        reader.readAsDataURL(file);
+                      },
+                    );
+                    ids.push(
+                      await invoke<string>("flow_image_paste", { data }),
+                    );
+                  }
+                  setImages((v) => [...v, ...ids]);
+                });
+              }}
+              onDraft={setDraft}
+              onModel={setModel}
+              onEffort={setEffort}
+              onSend={() => void send()}
+              onStop={() =>
+                void invoke("flow_control", {
+                  message: { type: "cancel" },
+                }).catch((e) => setError(String(e)))
+              }
+              onAttach={() => void action(attach)}
+              attachments={
+                <>
+                  {!!files.length && (
+                    <div
+                      className="fk-file-attachments"
+                      role="group"
+                      aria-label="待发送文件"
+                    >
+                      {files.map((file) => (
+                        <div className="fk-file-chip" key={file.id}>
+                          <Icon name="attach" />
+                          <span title={file.name}>
+                            {file.name}
+                            <small>{Math.ceil(file.size / 1024)} KB</small>
+                          </span>
+                          <button
+                            aria-label={`移除文件 ${file.name}`}
+                            disabled={busy || working}
+                            onClick={() =>
+                              setFiles((items) =>
+                                items.filter((item) => item.id !== file.id),
+                              )
+                            }
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {!!images.length && (
                     <div
                       className="fk-image-attachments"
                       role="group"
@@ -1244,20 +1250,21 @@ export function FlowKey() {
                         </div>
                       ))}
                     </div>
-                  )
-                }
-              />
-              <p className="fk-composer-note">
-                Enter 发送 · Shift + Enter 换行 · Ctrl + Shift + M
-                选择模型与推理强度
-              </p>
-            </div>
-          </main>
-        </div>
-      )}
+                  )}
+                </>
+              }
+            />
+            <p className="fk-composer-note">
+              Enter 发送 · Shift + Enter 换行 · Ctrl + Shift + M
+              选择模型与推理强度
+            </p>
+          </div>
+        </main>
+      </div>
       {settings && (
         <div
           className="fk-modal-backdrop"
+          inert={cardEditor || undefined}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) {
               setSettings("");
@@ -1321,7 +1328,7 @@ export function FlowKey() {
                   <Icon name="close" />
                 </button>
               </header>
-              {alert}
+              {!cardEditor && alert}
               {settings === "使用统计" && (
                 <>
                   <p className="fk-note">
@@ -1396,12 +1403,6 @@ export function FlowKey() {
                       <Icon name="plus" />
                     </button>
                   </div>
-                  {cardEditor && (
-                    <div className="fk-editor">
-                      <h3>{editingCard ? "编辑卡密" : "添加卡密"}</h3>
-                      {activationForm}
-                    </div>
-                  )}
                   <div className="fk-card-list" aria-label="已兑换卡密">
                     {snapshot?.cards?.map((entry) => (
                       <article
@@ -1482,10 +1483,6 @@ export function FlowKey() {
                                 }>("flow_card_delete", { id: entry.id });
                                 applyCards(data);
                                 closeCardEditor();
-                                if (!data.cards.length) {
-                                  setSettings("");
-                                  setPhase("activate");
-                                }
                                 setNotice("卡密已删除");
                               })
                             }
@@ -1496,6 +1493,11 @@ export function FlowKey() {
                       </article>
                     ))}
                   </div>
+                  {!snapshot?.cards?.length && (
+                    <div className="fk-empty">
+                      还没有卡密，点击右上角加号添加。
+                    </div>
+                  )}
                   <p className="fk-note">卡面额度来自卡密，仅表示初始额度。</p>
                 </>
               )}
@@ -1847,6 +1849,53 @@ export function FlowKey() {
                 </>
               )}
             </div>
+          </section>
+        </div>
+      )}
+      {cardEditor && (
+        <div
+          className="fk-modal-backdrop fk-card-editor-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !activating)
+              closeCardEditor();
+          }}
+        >
+          <section
+            className="fk-card-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingCard ? "编辑卡密" : "添加卡密"}
+            onKeyDown={(event) => {
+              if (event.key !== "Tab") return;
+              const elements = Array.from(
+                event.currentTarget.querySelectorAll<HTMLElement>(
+                  "button:not(:disabled), input:not(:disabled)",
+                ),
+              );
+              const first = elements[0],
+                last = elements.at(-1);
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last?.focus();
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+              }
+            }}
+          >
+            <header>
+              <h2>{editingCard ? "编辑卡密" : "添加卡密"}</h2>
+              <button
+                className="fk-icon"
+                aria-label="关闭卡密弹窗"
+                disabled={activating}
+                onClick={closeCardEditor}
+              >
+                <Icon name="close" />
+              </button>
+            </header>
+            {alert}
+            {activationForm}
           </section>
         </div>
       )}
