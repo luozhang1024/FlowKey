@@ -1299,8 +1299,10 @@ button.fk-primary:hover:not(:disabled) {
   align-items: center;
   gap: 10px;
   padding: 12px;
-  margin-bottom: 10px;
-  color: var(--accent);
+  margin-top: 14px;
+  margin-bottom: 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
   text-align: left;
 }
 .fk-card-list {
@@ -1309,6 +1311,9 @@ button.fk-primary:hover:not(:disabled) {
   gap: 18px;
 }
 .fk-credit-card {
+  position: relative;
+  aspect-ratio: 1.65;
+  color: white;
   width: 300px;
   max-width: 100%;
   flex-shrink: 0;
@@ -1323,14 +1328,15 @@ button.fk-primary:hover:not(:disabled) {
   box-shadow: 0 0 0 2px var(--accent);
 }
 .fk-card-select {
-  position: relative;
+  position: absolute;
+  inset: 0;
+  height: 100%;
   display: block;
   width: 100%;
-  aspect-ratio: 1.65;
   overflow: hidden;
   color: #fff;
   text-align: left;
-  background: #222;
+  background: transparent;
   border-radius: 0;
 }
 .fk-card-select:disabled {
@@ -1342,7 +1348,7 @@ button.fk-primary:hover:not(:disabled) {
   inset: 0;
   background: linear-gradient(180deg, #0002, #0001 30%, #000c);
 }
-.fk-card-select > img {
+.fk-card-art {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1370,7 +1376,7 @@ button.fk-primary:hover:not(:disabled) {
   z-index: 1;
   left: 18px;
   right: 18px;
-  bottom: 42px;
+  bottom: 72px;
   font-size: 18px;
   overflow-wrap: anywhere;
   line-height: 1.3;
@@ -1379,10 +1385,18 @@ button.fk-primary:hover:not(:disabled) {
   position: absolute;
   z-index: 1;
   right: 18px;
-  bottom: 16px;
+  bottom: 49px;
   font-size: 11px;
 }
 .fk-card-actions {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  color: white;
+  background: #0003;
+  border-top: 1px solid #ffffff26;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1392,7 +1406,7 @@ button.fk-primary:hover:not(:disabled) {
 .fk-card-actions > span {
   flex: 1;
   font-size: 10px;
-  color: var(--muted);
+  color: #ffffffd9;
 }
 .fk-card-actions > button {
   padding: 5px;
@@ -1504,4 +1518,11 @@ button.fk-primary:hover:not(:disabled) {
 }
 .fk-file-chip > button {
   padding: 3px;
+}
+
+.fk-card-actions > button:hover {
+  background: #ffffff26;
+}
+.fk-card-actions > button:disabled {
+  color: #ffffffa6;
 }

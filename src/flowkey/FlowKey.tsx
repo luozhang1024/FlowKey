@@ -774,17 +774,6 @@ export function FlowKey() {
                 <Icon name="panel" />
               </button>
             </div>
-            <button
-              className="fk-shop"
-              onClick={() =>
-                void action(async () => {
-                  await invoke("flow_open_card_shop");
-                })
-              }
-            >
-              <Icon name="shop" />
-              购买卡密
-            </button>
             <button className="fk-new" onClick={fresh} disabled={busy}>
               <Icon name="plus" />
               新建对话<span>Ctrl N</span>
@@ -861,6 +850,17 @@ export function FlowKey() {
               <Icon name="settings" />
               <strong>FlowKey</strong>
               <span>设置</span>
+            </button>
+            <button
+              className="fk-shop"
+              onClick={() =>
+                void action(async () => {
+                  await invoke("flow_open_card_shop");
+                })
+              }
+            >
+              <Icon name="shop" />
+              购买卡密
             </button>
           </aside>
         )}
@@ -1280,15 +1280,6 @@ export function FlowKey() {
           >
             <nav>
               <h2>设置</h2>
-              <button
-                onClick={() =>
-                  void action(async () => {
-                    await invoke("flow_open_card_shop");
-                  })
-                }
-              >
-                购买卡密
-              </button>
               {[
                 "使用统计",
                 "卡密兑换",
@@ -1309,6 +1300,15 @@ export function FlowKey() {
                   {s}
                 </button>
               ))}
+              <button
+                onClick={() =>
+                  void action(async () => {
+                    await invoke("flow_open_card_shop");
+                  })
+                }
+              >
+                购买卡密
+              </button>
               <div className="fk-settings-brand">
                 <Mark small />
                 FlowKey
@@ -1409,6 +1409,13 @@ export function FlowKey() {
                         className={`fk-credit-card ${entry.selected ? "selected" : ""}`}
                         key={entry.id}
                       >
+                        <img
+                          className="fk-card-art"
+                          src={
+                            cardImages[(entry.image || 1) - 1] || cardImages[0]
+                          }
+                          alt=""
+                        />
                         <button
                           className="fk-card-select"
                           aria-label={`使用 ${entry.label}`}
@@ -1427,13 +1434,6 @@ export function FlowKey() {
                             })
                           }
                         >
-                          <img
-                            src={
-                              cardImages[(entry.image || 1) - 1] ||
-                              cardImages[0]
-                            }
-                            alt=""
-                          />
                           <span className="fk-card-check">
                             {entry.selected && <Icon name="check" />}
                           </span>

@@ -502,6 +502,14 @@ try {
   const cards = page.getByLabel("已兑换卡密").locator(".fk-credit-card");
   await expect(cards).toHaveCount(1);
   const singleCardWidth = (await cards.first().boundingBox()).width;
+  const cardBounds = await cards.first().boundingBox();
+  const artBounds = await cards.first().locator(".fk-card-art").boundingBox();
+  expect(Math.abs(cardBounds.width - artBounds.width)).toBeLessThanOrEqual(2);
+  expect(Math.abs(cardBounds.height - artBounds.height)).toBeLessThanOrEqual(2);
+  await expect(cards.first().locator(".fk-card-art")).toHaveCSS(
+    "object-fit",
+    "cover",
+  );
   await page.screenshot({ path: `${output}/single-card.png` });
   await page.getByRole("button", { name: "添加卡密", exact: true }).click();
   await expect(
@@ -565,7 +573,7 @@ try {
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("当前使用");
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
-  await expect(page.locator(".fk-sidebar > button").first()).toHaveText(
+  await expect(page.locator(".fk-sidebar > button").last()).toHaveText(
     "购买卡密",
   );
   await page.getByRole("button", { name: "购买卡密", exact: true }).click();
