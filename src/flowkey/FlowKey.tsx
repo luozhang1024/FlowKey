@@ -241,6 +241,10 @@ export function FlowKey() {
     );
   const [images, setImages] = useState<string[]>([]);
   const [files, setFiles] = useState<FileAttachment[]>([]);
+  const [windowPreferences, setWindowPreferences] = useState<{
+    autostart: boolean;
+    closeToTray: boolean;
+  } | null>(null);
   const [release, setRelease] = useState<{
     available: boolean;
     version: string;
@@ -300,6 +304,12 @@ export function FlowKey() {
     }
   }, []);
   useEffect(() => {
+    if (settings === "通用与关于")
+      void invoke<{ autostart: boolean; closeToTray: boolean }>(
+        "flow_window_preferences",
+      )
+        .then(setWindowPreferences)
+        .catch((e) => setError(String(e)));
     if (settings === "使用统计")
       void invoke<Usage[]>("flow_usage", { days })
         .then(setUsage)
@@ -1770,6 +1780,51 @@ export function FlowKey() {
                       版本 {snapshot?.version} · 运行组件{" "}
                       {snapshot?.runtimeVersion}
                     </small>
+                  </div>
+                  <h3 className="fk-window-heading">窗口与启动</h3>
+                  <div className="fk-window-options">
+                    {(
+                      [
+                        ["autostart", "开机自启"],
+                        ["closeToTray", "关闭时最小化到托盘"],
+                      ] as const
+                    ).map(([name, label]) => (
+                      <div className="fk-window-option" key={name}>
+                        <span>
+                          {label}
+                          {name === "closeToTray" && (
+                            <span
+                              className="fk-option-help"
+                              title="关闭窗口后仍在后台运行。点击托盘图标恢复窗口，或右键选择退出 FlowKey。"
+                              aria-label="托盘说明"
+                            >
+                              ⓘ
+                            </span>
+                          )}
+                        </span>
+                        <button
+                          className="fk-toggle"
+                          role="switch"
+                          aria-label={label}
+                          aria-checked={windowPreferences?.[name] || false}
+                          disabled={working || !windowPreferences}
+                          onClick={() =>
+                            void action(async () => {
+                              const data = await invoke<{
+                                autostart: boolean;
+                                closeToTray: boolean;
+                              }>("flow_window_preference_set", {
+                                name,
+                                enabled: !windowPreferences?.[name],
+                              });
+                              setWindowPreferences(data);
+                            })
+                          }
+                        >
+                          <span />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                   <div className="fk-setting-row">
                     <span>软件更新</span>

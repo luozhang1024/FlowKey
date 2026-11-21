@@ -57,6 +57,25 @@ await context.addInitScript(() => {
         channel(args.onEvent, { progress: 90, text: "离线组件已就绪" });
         return { ready: true };
       }
+      if (command === "flow_window_preferences")
+        return JSON.parse(
+          sessionStorage.getItem("window-preferences") ||
+            '{"autostart":false,"closeToTray":true}',
+        );
+      if (command === "flow_window_preference_set") {
+        if (sessionStorage.getItem("preference-failure"))
+          throw "无法更新窗口设置";
+        const preferences = JSON.parse(
+          sessionStorage.getItem("window-preferences") ||
+            '{"autostart":false,"closeToTray":true}',
+        );
+        preferences[args.name] = args.enabled;
+        sessionStorage.setItem(
+          "window-preferences",
+          JSON.stringify(preferences),
+        );
+        return preferences;
+      }
       if (command === "flow_snapshot") return structuredClone(snapshot);
       if (command === "flow_activate") {
         if (args.card === "bad") throw "卡密格式不正确，请检查后重试";
@@ -583,6 +602,32 @@ try {
   );
   await page.getByRole("button", { name: "FlowKey 设置", exact: true }).click();
   await page.getByRole("button", { name: "通用与关于", exact: true }).click();
+  const startup = page.getByRole("switch", { name: "开机自启", exact: true });
+  const tray = page.getByRole("switch", {
+    name: "关闭时最小化到托盘",
+    exact: true,
+  });
+  await expect(startup).toHaveAttribute("aria-checked", "false");
+  await expect(tray).toHaveAttribute("aria-checked", "true");
+  await startup.click();
+  await expect(startup).toHaveAttribute("aria-checked", "true");
+  await tray.click();
+  await expect(tray).toHaveAttribute("aria-checked", "false");
+  await page.getByRole("button", { name: "使用统计", exact: true }).click();
+  await page.getByRole("button", { name: "通用与关于", exact: true }).click();
+  await expect(startup).toHaveAttribute("aria-checked", "true");
+  await expect(tray).toHaveAttribute("aria-checked", "false");
+  await page.evaluate(() => sessionStorage.setItem("preference-failure", "1"));
+  await startup.click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "无法更新窗口设置",
+  );
+  await expect(startup).toHaveAttribute("aria-checked", "true");
+  await page.evaluate(() => sessionStorage.removeItem("preference-failure"));
+  await page.getByRole("button", { name: "关闭错误", exact: true }).click();
+  await tray.click();
+  await expect(tray).toHaveAttribute("aria-checked", "true");
+  await page.screenshot({ path: `${output}/window-preferences.png` });
   await expect(page.getByRole("dialog")).not.toContainText("GitHub");
   await expect(
     page.getByRole("button", { name: "打开 GitHub 发布页" }),

@@ -6,6 +6,7 @@ mod runtime;
 mod sessions;
 mod skills;
 mod updates;
+mod window;
 
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -482,6 +483,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
+                let _ = w.unminimize();
                 let _ = w.set_focus();
             }
         }))
@@ -497,6 +499,7 @@ pub fn run() {
             } else {
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../build/flowkey-runtime")
             };
+            window::setup(app.handle(), &root)?;
             app.manage(FlowState {
                 root,
                 runtime_source,
@@ -505,7 +508,14 @@ pub fn run() {
             });
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                window::close(window, api);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            window::flow_window_preferences,
+            window::flow_window_preference_set,
             flow_snapshot,
             flow_activate,
             flow_card_select,

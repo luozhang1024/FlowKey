@@ -1526,3 +1526,52 @@ button.fk-primary:hover:not(:disabled) {
 .fk-card-actions > button:disabled {
   color: #ffffffa6;
 }
+
+.fk-window-heading {
+  font-size: 13px;
+  margin: 24px 0 14px;
+}
+.fk-window-options {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+.fk-window-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 17px 16px;
+  font-size: 12px;
+}
+.fk-window-option + .fk-window-option {
+  border-top: 1px solid var(--line);
+}
+.fk-option-help {
+  color: var(--muted);
+  margin-left: 8px;
+  cursor: help;
+}
+.fk-toggle {
+  width: 32px;
+  height: 19px;
+  border-radius: 20px;
+  padding: 3px;
+  background: #8d8c93;
+  flex-shrink: 0;
+}
+.fk-toggle > span {
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 0.15s;
+}
+.fk-toggle[aria-checked="true"] {
+  background: #ff7316;
+}
+.fk-toggle[aria-checked="true"] > span {
+  transform: translateX(13px);
+}
