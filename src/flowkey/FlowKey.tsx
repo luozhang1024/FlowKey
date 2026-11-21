@@ -861,17 +861,6 @@ export function FlowKey() {
               <strong>FlowKey</strong>
               <span>设置</span>
             </button>
-            <button
-              className="fk-shop"
-              onClick={() =>
-                void action(async () => {
-                  await invoke("flow_open_card_shop");
-                })
-              }
-            >
-              <Icon name="shop" />
-              购买卡密
-            </button>
           </aside>
         )}
         <main className="fk-main">
@@ -1295,6 +1284,7 @@ export function FlowKey() {
                 "卡密兑换",
                 "提示词管理",
                 "Skill 市场",
+                "软件升级",
                 "通用与关于",
               ].map((s) => (
                 <button
@@ -1770,6 +1760,75 @@ export function FlowKey() {
                   )}
                 </>
               )}
+              {settings === "软件升级" && (
+                <>
+                  <h3>FlowKey 软件升级</h3>
+                  <p className="fk-note">
+                    当前版本 {snapshot?.version} · Windows x64
+                  </p>
+                  <p className="fk-note">
+                    从 FlowKey 官方 Gitee 发布仓库获取新版本。
+                  </p>
+                  <div className="fk-setting-row">
+                    <span>软件更新</span>
+                    <button
+                      disabled={working}
+                      onClick={() =>
+                        void action(async () => {
+                          setRelease(null);
+                          const result = await invoke<{
+                            available: boolean;
+                            version: string;
+                            notes: string;
+                          }>("flow_check_update");
+                          setRelease(result);
+                          setNotice(
+                            result.available
+                              ? `发现新版本 ${result.version}`
+                              : "当前已是最新版本",
+                          );
+                        })
+                      }
+                    >
+                      {working ? "检查中…" : "检查更新"}
+                    </button>
+                  </div>
+                  {release?.available && (
+                    <div className="fk-library-card">
+                      <strong>FlowKey {release.version}</strong>
+                      <p>{release.notes}</p>
+                      <button
+                        onClick={() =>
+                          void action(async () => {
+                            await invoke("flow_open_release", {
+                              version: release.version,
+                            });
+                          })
+                        }
+                      >
+                        下载更新
+                      </button>
+                      <p className="fk-note">
+                        下载后运行安装包完成更新，本机聊天记录保留。
+                      </p>
+                    </div>
+                  )}
+                  <button
+                    disabled={working}
+                    onClick={() =>
+                      void action(async () => {
+                        await invoke("flow_open_latest_release");
+                      })
+                    }
+                  >
+                    打开发布页
+                  </button>
+                  <p className="fk-note">
+                    下载 Windows 安装包后，先结束正在进行的任务并退出
+                    FlowKey，再运行安装包。聊天记录、卡密和设置会保留。
+                  </p>
+                </>
+              )}
               {settings === "通用与关于" && (
                 <>
                   <div className="fk-about">
@@ -1826,50 +1885,6 @@ export function FlowKey() {
                       </div>
                     ))}
                   </div>
-                  <div className="fk-setting-row">
-                    <span>软件更新</span>
-                    <button
-                      disabled={working}
-                      onClick={() =>
-                        void action(async () => {
-                          setRelease(null);
-                          const result = await invoke<{
-                            available: boolean;
-                            version: string;
-                            notes: string;
-                          }>("flow_check_update");
-                          setRelease(result);
-                          setNotice(
-                            result.available
-                              ? `发现新版本 ${result.version}`
-                              : "当前已是最新版本",
-                          );
-                        })
-                      }
-                    >
-                      {working ? "检查中…" : "检查更新"}
-                    </button>
-                  </div>
-                  {release?.available && (
-                    <div className="fk-library-card">
-                      <strong>FlowKey {release.version}</strong>
-                      <p>{release.notes}</p>
-                      <button
-                        onClick={() =>
-                          void action(async () => {
-                            await invoke("flow_open_release", {
-                              version: release.version,
-                            });
-                          })
-                        }
-                      >
-                        下载更新
-                      </button>
-                      <p className="fk-note">
-                        下载后运行安装包完成更新，本机聊天记录保留。
-                      </p>
-                    </div>
-                  )}
                   <label className="fk-setting-row">
                     外观
                     <select

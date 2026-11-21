@@ -1294,17 +1294,6 @@ button.fk-primary:hover:not(:disabled) {
   font-size: 11px;
 }
 
-.fk-shop {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px;
-  margin-top: 14px;
-  margin-bottom: 0;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  text-align: left;
-}
 .fk-card-list {
   display: flex;
   flex-wrap: wrap;

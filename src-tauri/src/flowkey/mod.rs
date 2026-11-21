@@ -295,7 +295,7 @@ async fn flow_activate(
         .map_err(err)?;
     let response = client
         .get(format!("{API}/models"))
-        .bearer_auth(&secret)
+        .bearer_auth(secret)
         .send()
         .await
         .map_err(|_| "无法连接服务，请检查网络后重试；原卡密仍保留")?;

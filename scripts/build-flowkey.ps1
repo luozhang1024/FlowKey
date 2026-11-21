@@ -21,5 +21,14 @@ try {
     [System.IO.File]::WriteAllLines((Join-Path $output 'SHA256SUMS.txt'), $lines, [System.Text.UTF8Encoding]::new($false))
     & python scripts/verify-flowkey-package.py
     if ($LASTEXITCODE -ne 0) { throw 'Installer/source verification failed' }
+    # Public release repository contains binaries and release notes only.
+    $publicOutput = Join-Path $output 'gitee-release'
+    New-Item -ItemType Directory -Force $publicOutput | Out-Null
+    Copy-Item -LiteralPath $installer -Destination $publicOutput -Force
+    $publicHash = '{0}  {1}' -f (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $installer -Leaf)
+    [System.IO.File]::WriteAllLines((Join-Path $publicOutput 'SHA256SUMS.txt'), @($publicHash), [System.Text.UTF8Encoding]::new($false))
+    Copy-Item -LiteralPath "docs/release-notes-v$version.md" -Destination (Join-Path $publicOutput 'RELEASE-NOTES.md') -Force
+    Copy-Item -LiteralPath 'docs/gitee-release-guide.md' -Destination (Join-Path $publicOutput 'PUBLISH-GUIDE.md') -Force
     Write-Output "FlowKey installer: $output"
+    Write-Output "Gitee upload files and instructions: $publicOutput"
 } finally { Pop-Location }

@@ -592,15 +592,15 @@ try {
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("当前使用");
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
-  await expect(page.locator(".fk-sidebar > button").last()).toHaveText(
-    "购买卡密",
-  );
+  await expect(
+    page.getByRole("button", { name: "购买卡密", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "FlowKey 设置", exact: true }).click();
   await page.getByRole("button", { name: "购买卡密", exact: true }).click();
   expect(await page.evaluate(() => window.__flowkeyShopOpened)).toBe(true);
   await expect(page.locator("body")).not.toContainText(
     "qmb3568-shop.cpolar.cn",
   );
-  await page.getByRole("button", { name: "FlowKey 设置", exact: true }).click();
   await page.getByRole("button", { name: "通用与关于", exact: true }).click();
   const startup = page.getByRole("switch", { name: "开机自启", exact: true });
   const tray = page.getByRole("switch", {
@@ -632,6 +632,12 @@ try {
   await expect(
     page.getByRole("button", { name: "打开 GitHub 发布页" }),
   ).toHaveCount(0);
+  await page.getByRole("button", { name: "软件升级", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Gitee");
+  await page.getByRole("button", { name: "打开发布页", exact: true }).click();
+  expect(await page.evaluate(() => window.__flowkeyUpdateOpened)).toBe(
+    "flow_open_latest_release",
+  );
   await page.getByRole("button", { name: "检查更新", exact: true }).click();
   await expect(page.getByText("FlowKey 1.1.0", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "下载更新", exact: true }).click();
@@ -643,6 +649,10 @@ try {
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
     "无法连接更新服务",
   );
+  await expect(
+    page.getByRole("button", { name: "下载更新", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "通用与关于", exact: true }).click();
   await page.getByLabel("外观", { exact: true }).selectOption("dark");
   await page.screenshot({ path: `${output}/dark-settings.png` });
   await page.getByRole("button", { name: "关闭设置" }).click();
