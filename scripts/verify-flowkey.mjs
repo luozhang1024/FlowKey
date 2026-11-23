@@ -144,6 +144,22 @@ await context.addInitScript(() => {
       if (command === "flow_run") {
         window.__flowkeyLastRun = structuredClone(args.run);
         channel(args.onEvent, { kind: "thread", id: "fixture-thread" });
+        if (args.run.text === "生成小猫的了，简笔画") {
+          // Deliberately emit no image or status event until the UI has shown
+          // the user's exact request as an animated placeholder.
+          await new Promise((resolve) => {
+            window.__finishCatImage = resolve;
+          });
+          channel(args.onEvent, {
+            kind: "image",
+            image: {
+              id: "cat-result",
+              status: "completed",
+              imageId: "fixture-image",
+            },
+          });
+          return { threadId: "cat-thread", text: "已生成简笔画。" };
+        }
         if (args.run.text.startsWith("并行任务")) {
           window.__parallelRuns ??= {};
           const task = { run: args.run, onEvent: args.onEvent };
@@ -584,6 +600,34 @@ try {
   await expect(
     page.getByText("docs/项目概览.md", { exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "新建对话" }).click();
+  await page.getByLabel("输入消息").fill("生成小猫的了，简笔画");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(
+    page.getByRole("status", { name: "正在生成图片" }),
+  ).toBeVisible();
+  await expect(page.locator(".fk-image-placeholder")).toHaveCSS(
+    "animation-name",
+    "fk-image-pulse",
+  );
+  const placeholderBox = await page.locator(".fk-image-frame").boundingBox();
+  const firstOpacity = await page
+    .locator(".fk-image-placeholder")
+    .evaluate((element) => getComputedStyle(element).opacity);
+  await expect
+    .poll(() =>
+      page
+        .locator(".fk-image-placeholder")
+        .evaluate((element) => getComputedStyle(element).opacity),
+    )
+    .not.toBe(firstOpacity);
+  await page.screenshot({ path: `${output}/cat-request-placeholder.png` });
+  await page.evaluate(() => window.__finishCatImage());
+  await expect(page.locator(".fk-image-frame.is-loaded img")).toBeVisible();
+  expect((await page.locator(".fk-image-frame").boundingBox()).width).toBe(
+    placeholderBox.width,
+  );
+  await expect(page.locator(".fk-image-placeholder")).toHaveCount(0);
   // Two real UI conversations with overlapping output and approval IDs must stay isolated.
   await page.getByRole("button", { name: "新建对话" }).click();
   await page.getByLabel("输入消息").fill("并行任务A");

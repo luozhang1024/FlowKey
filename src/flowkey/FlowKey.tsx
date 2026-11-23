@@ -1,6 +1,7 @@
 ﻿import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { RichText } from "./RichText";
 import { GeneratedImagePreview } from "./GeneratedImage";
+import { expectsGeneratedImage } from "./imageIntent";
 import { ChatComposer } from "./ChatComposer";
 import { legacySteps, WorkSummary, RunProgress } from "./WorkStep";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -525,12 +526,9 @@ export function FlowKey() {
           content: "",
           status: "running",
           parts: [],
-          generatedImages:
-            /(?:生成|绘制|画|制作).{0,30}(?:图片|图像|插画|张图|幅图)/.test(
-              text,
-            )
-              ? [{ id: "pending-image", status: "running" }]
-              : [],
+          generatedImages: expectsGeneratedImage(text, c.messages)
+            ? [{ id: "pending-image", status: "running" }]
+            : [],
           startedAt: Date.now(),
         },
       ],
