@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { GeneratedImagePreview } from "./GeneratedImage";
 
@@ -14,7 +14,8 @@ it("replaces the generating placeholder with the stored image", async () => {
       active
     />,
   );
-  expect(screen.getByRole("status").className).toBe("fk-image-placeholder");
+  const frame = view.container.querySelector(".fk-image-frame");
+  expect(screen.getByRole("status").textContent).toContain("正在生成图片");
   view.rerender(
     <GeneratedImagePreview
       image={{ id: "generation", status: "completed", imageId: "saved-image" }}
@@ -24,6 +25,9 @@ it("replaces the generating placeholder with the stored image", async () => {
   expect((await screen.findByRole("img")).getAttribute("src")).toContain(
     "data:image/png",
   );
+  expect(view.container.querySelector(".fk-image-frame")).toBe(frame);
+  expect(screen.getByRole("status").textContent).toContain("正在加载图片");
+  fireEvent.load(screen.getByRole("img"));
   expect(screen.queryByRole("status")).toBeNull();
 });
 

@@ -1126,9 +1126,9 @@ export function FlowKey() {
                             cwd={current?.cwd || cwd}
                           />
                         )}
-                        {m.generatedImages?.map((image) => (
+                        {m.generatedImages?.map((image, index) => (
                           <GeneratedImagePreview
-                            key={image.id}
+                            key={`image-slot-${index}`}
                             image={image}
                             active={running}
                           />
