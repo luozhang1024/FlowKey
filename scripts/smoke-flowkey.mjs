@@ -62,6 +62,7 @@ try {
   await expect(
     page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
   ).toBeVisible({ timeout: 90000 });
+  await expect(page.getByLabel("输入消息")).toBeEnabled({ timeout: 90000 });
   await page.screenshot({ path: join(output, "native-activation.png") });
   const snapshot = await page.evaluate(() =>
     window.__TAURI_INTERNALS__.invoke("flow_snapshot"),
@@ -94,10 +95,14 @@ try {
     }).includes("0.152.1")
   )
     throw new Error("Native runtime unavailable");
-  fixture = spawn("python", ["scripts/verify_chat_fixture.py"], {
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "ignore"],
-  });
+  fixture = spawn(
+    "python",
+    ["scripts/verify_chat_fixture.py", "--generate-image"],
+    {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "ignore"],
+    },
+  );
   const fixturePort = await new Promise((resolve, reject) => {
     fixture.stdout.once("data", (data) =>
       resolve(Number(data.toString().trim())),
@@ -112,6 +117,9 @@ try {
   await expect(
     page.getByRole("heading", { name: "今天，我们一起完成什么？" }),
   ).toBeVisible({ timeout: 90000 });
+  // The welcome heading is already visible during offline initialization. Wait
+  // until configuration has finished before redirecting requests to loopback.
+  await expect(page.getByLabel("输入消息")).toBeEnabled({ timeout: 90000 });
   const configPath = join(output, "FlowKey/codex/config.toml");
   await writeFile(
     configPath,
@@ -149,6 +157,26 @@ try {
   await expect(
     page.getByText("Loopback CLI reply.", { exact: true }),
   ).toBeVisible({ timeout: 60000 });
+  await expect(
+    page.getByRole("img", { name: "生成的图片", exact: true }),
+  ).toBeVisible();
+  // Simulate a pre-fix saved message and verify actual native history recovery.
+  await page.evaluate(async () => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const snapshot = await invoke("flow_snapshot");
+    const conversation = snapshot.conversations[0];
+    for (const message of conversation.messages) delete message.generatedImages;
+    delete conversation.imageHistoryRecovered;
+    await invoke("flow_save", { kind: "conversation", value: conversation });
+  });
+  await page.reload();
+  await expect(page.getByLabel("输入消息")).toBeEnabled({ timeout: 90000 });
+  await page
+    .getByTitle("Say hello from FlowKey native sm", { exact: true })
+    .click();
+  await expect(
+    page.getByRole("img", { name: "生成的图片", exact: true }),
+  ).toBeVisible();
   await page.screenshot({ path: join(output, "native-conversation.png") });
   await page.getByRole("button", { name: "FlowKey 设置" }).click();
   await expect(page.getByText("10", { exact: true })).toBeVisible();
@@ -166,6 +194,7 @@ try {
         native_chat: true,
         native_usage: true,
         native_image_paste_preview_remove: true,
+        native_image_generation_and_history_recovery: true,
       },
       null,
       2,

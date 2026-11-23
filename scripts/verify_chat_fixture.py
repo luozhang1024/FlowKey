@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Handler(BaseHTTPRequestHandler):
+    generate_image = False
     def log_message(self, *args):
         pass
 
@@ -19,6 +20,10 @@ class Handler(BaseHTTPRequestHandler):
             item = {'id': 'msg_fixture', 'type': 'message', 'role': 'assistant', 'status': 'completed', 'content': [part]}
             response = {'id': 'resp_fixture', 'object': 'response', 'created_at': 1700000000, 'status': 'completed', 'model': model,
                         'output': [item], 'usage': {'input_tokens': 10, 'output_tokens': 5, 'total_tokens': 15, 'input_tokens_details': {'cached_tokens': 0}, 'output_tokens_details': {'reasoning_tokens': 0}}}
+            image = {'type':'image_generation_call','id':'ig_desktop_fixture','status':'completed','revised_prompt':'A small dog.',
+                     'result':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6n3sAAAAASUVORK5CYII='}
+            if self.generate_image:
+                response['output'].append(image)
             events = [
                 {'type': 'response.created', 'response': {**response, 'status': 'in_progress', 'output': []}},
                 {'type': 'response.output_item.added', 'output_index': 0, 'item': {**item, 'status': 'in_progress', 'content': []}},
@@ -28,6 +33,10 @@ class Handler(BaseHTTPRequestHandler):
                 {'type': 'response.content_part.done', 'output_index': 0, 'content_index': 0, 'item_id': item['id'], 'part': part},
                 {'type': 'response.output_item.done', 'output_index': 0, 'item': item},
                 {'type': 'response.completed', 'response': response}]
+            if self.generate_image:
+                events[-1:-1] = [
+                    {'type':'response.output_item.added','output_index':1,'item':{**image,'status':'in_progress','result':''}},
+                    {'type':'response.output_item.done','output_index':1,'item':image}]
         else:
             self.send_response(404); self.end_headers(); return
         data = ''.join('event: ' + event['type'] + '\ndata: ' + json.dumps({**event, 'sequence_number': i}) + '\n\n' for i, event in enumerate(events)).encode()
@@ -57,6 +66,7 @@ if __name__=='__main__':
         server=ThreadingHTTPServer(('127.0.0.1',0),module.ToolFixture)
         threading.Thread(target=server.serve_forever,daemon=True).start()
     else:
+        Handler.generate_image = '--generate-image' in sys.argv
         server=start_fixture()
     print(server.server_port,flush=True)
     sys.stdin.read()
