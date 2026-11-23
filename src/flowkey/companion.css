@@ -32,14 +32,6 @@
   --hover: #393432;
   --grid: rgb(242 236 227 / 4%);
 }
-.fk-main {
-  background-image: linear-gradient(
-    90deg,
-    transparent calc(50% - 0.5px),
-    var(--grid) 50%,
-    transparent calc(50% + 0.5px)
-  );
-}
 .fk-chat-header {
   border-bottom: 1px solid var(--line);
 }

@@ -527,6 +527,8 @@ pub fn run() {
             flow_usage,
             files::flow_file_import,
             links::flow_open_result,
+            links::flow_result_path,
+            images::flow_result_image,
             images::flow_image_import,
             images::flow_image_paste,
             images::flow_image_read,

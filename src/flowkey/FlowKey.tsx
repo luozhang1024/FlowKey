@@ -1,5 +1,6 @@
 ﻿import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { RichText } from "./RichText";
+import { GeneratedImagePreview } from "./GeneratedImage";
 import { ChatComposer } from "./ChatComposer";
 import { legacySteps, WorkSummary, RunProgress } from "./WorkStep";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -523,6 +524,18 @@ export function FlowKey() {
             setStatus("正在回复…");
           });
         if (e.kind === "status") setStatus(e.text || "");
+        if (e.kind === "image" && e.image) {
+          const image = e.image;
+          mutate((_, m) => {
+            const images = (m.generatedImages ??= []);
+            const index = images.findIndex((entry) => entry.id === image.id);
+            if (index < 0) images.push(image);
+            else images[index] = image;
+            setStatus(
+              image.status === "running" ? "正在生成图片…" : "正在回复…",
+            );
+          });
+        }
         if (e.kind === "approval") setApproval(e);
         if (e.kind === "approval_done") setApproval(null);
         if (e.kind === "work" && e.step) {
@@ -1031,20 +1044,32 @@ export function FlowKey() {
                             cwd={current?.cwd || cwd}
                           />
                         )}
-                        {running && !hasLiveStep && (
-                          <RunProgress
-                            startedAt={m.startedAt}
-                            text={
-                              approval
-                                ? "等待你确认操作…"
-                                : status || "正在思考…"
-                            }
+                        {m.generatedImages?.map((image) => (
+                          <GeneratedImagePreview
+                            key={image.id}
+                            image={image}
+                            active={running}
                           />
-                        )}
+                        ))}
+                        {running &&
+                          !hasLiveStep &&
+                          !m.generatedImages?.some(
+                            (image) => image.status === "running",
+                          ) && (
+                            <RunProgress
+                              startedAt={m.startedAt}
+                              text={
+                                approval
+                                  ? "等待你确认操作…"
+                                  : status || "正在思考…"
+                              }
+                            />
+                          )}
                         {m.role === "assistant" &&
                           !m.content &&
                           !parts.length &&
                           !m.diff &&
+                          !m.generatedImages?.length &&
                           m.status === "completed" && (
                             <span className="fk-note">
                               本次任务没有返回文本回复。

@@ -446,6 +446,71 @@ button.fk-primary:hover:not(:disabled) {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+.fk-result-menu {
+  position: fixed;
+  z-index: 1000;
+  width: 224px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 8px 24px #0003;
+}
+.fk-result-menu button {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  text-align: left;
+  border-radius: 6px;
+  background: transparent;
+}
+.fk-result-menu button:hover,
+.fk-result-menu button:focus-visible {
+  background: var(--hover);
+}
+.fk-result-image {
+  display: block;
+  margin: 12px 0;
+}
+.fk-result-image img,
+.fk-generated-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 600px;
+  object-fit: contain;
+  border-radius: 12px;
+  margin-bottom: 8px;
+}
+.fk-generated-image {
+  margin: 16px 0;
+}
+.fk-image-placeholder,
+.fk-image-failure {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, 420px);
+  min-height: 240px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--side);
+  color: var(--muted);
+}
+.fk-image-placeholder {
+  animation: fk-image-pulse 1.6s ease-in-out infinite;
+}
+@keyframes fk-image-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fk-image-placeholder {
+    animation: none;
+  }
+}
 .fk-result-link:hover,
 .fk-result-link:focus-visible {
   text-decoration: underline;

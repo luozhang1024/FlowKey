@@ -188,6 +188,21 @@ await context.addInitScript(() => {
             files: [{ path: "docs/项目概览.md", type: "add" }],
           });
           channel(args.onEvent, {
+            kind: "image",
+            image: { id: "generated-dog", status: "running" },
+          });
+          await new Promise((resolve) => {
+            window.__finishFlowkeyImage = resolve;
+          });
+          channel(args.onEvent, {
+            kind: "image",
+            image: {
+              id: "generated-dog",
+              status: "completed",
+              imageId: "fixture-image",
+            },
+          });
+          channel(args.onEvent, {
             kind: "diff",
             text: "diff --git a/docs/项目概览.md b/docs/项目概览.md\n+项目说明",
           });
@@ -457,6 +472,21 @@ try {
   await expect(page.getByText("正在搜索", { exact: true })).toBeVisible();
   await expect(page.locator(".fk-work-title.fk-shimmer")).toBeVisible();
   await page.evaluate(() => window.__finishFlowkeySearch());
+  await expect(
+    page.getByRole("status", { name: "正在生成图片" }),
+  ).toBeVisible();
+  await expect(page.locator(".fk-image-placeholder")).toHaveCSS(
+    "animation-name",
+    "fk-image-pulse",
+  );
+  await page.screenshot({ path: `${output}/image-generating.png` });
+  await page.evaluate(() => window.__finishFlowkeyImage());
+  await expect(
+    page.getByRole("img", { name: "生成的图片", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("status", { name: "正在生成图片" })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
   await page.getByText("运行了 2 项操作", { exact: true }).click();
   await expect(page.getByText("正在搜索", { exact: true })).toHaveCount(0);
@@ -483,7 +513,15 @@ try {
     await page.evaluate(() => window.__flowkeyLastRun.permissionMode),
   ).toBe("auto");
   const resultLink = page.getByRole("link", { name: "打开小游戏" });
+  await expect(page.locator(".fk-main")).toHaveCSS("background-image", "none");
   await expect(resultLink).toHaveCSS("color", "rgb(9, 105, 218)");
+  await resultLink.click({ button: "right" });
+  await expect(page.getByRole("menu", { name: "文件操作" })).toBeVisible();
+  await page.screenshot({ path: `${output}/file-context-menu.png` });
+  await page.getByRole("menuitem", { name: "在资源管理器中打开" }).click();
+  expect(await page.evaluate(() => window.__flowkeyLastOpened.action)).toBe(
+    "reveal",
+  );
   await resultLink.click();
   expect(await page.evaluate(() => window.__flowkeyLastOpened.target)).toBe(
     "D:/Test/My Game/index.html",
@@ -498,6 +536,9 @@ try {
     .getByRole("button", { name: "帮我梳理项目结构", exact: true })
     .click();
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: "生成的图片", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("已运行命令", { exact: true })).toHaveCount(1);
   await expect(page.getByRole("link", { name: "打开小游戏" })).toBeVisible();
   await expect(

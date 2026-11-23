@@ -16,7 +16,7 @@ fn mime(bytes: &[u8]) -> Result<&'static str, String> {
         Err("请选择 PNG、JPEG、GIF 或 WebP 图片".into())
     }
 }
-fn store(state: &FlowState, bytes: &[u8]) -> Result<String, String> {
+pub(super) fn store(state: &FlowState, bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > LIMIT {
         return Err("单张图片不能超过 10 MiB".into());
     }
@@ -75,9 +75,79 @@ pub fn flow_image_read(state: tauri::State<'_, FlowState>, id: String) -> Result
         STANDARD.encode(&bytes)
     ))
 }
+#[tauri::command]
+pub fn flow_result_image(
+    state: tauri::State<'_, FlowState>,
+    target: String,
+    cwd: Option<String>,
+) -> Result<String, String> {
+    let cwd = cwd
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.root.join("workspace"));
+    let path = super::links::local_path(&target, &cwd)?;
+    let mut bytes = vec![];
+    fs::File::open(path)
+        .map_err(err)?
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
+    if bytes.len() > LIMIT {
+        return Err("单张图片不能超过 10 MiB".into());
+    }
+    Ok(format!(
+        "data:{};base64,{}",
+        mime(&bytes)?,
+        STANDARD.encode(&bytes)
+    ))
+}
+
+pub(super) fn generated(
+    state: &FlowState,
+    item: &Value,
+    cwd: &std::path::Path,
+) -> Result<String, String> {
+    if let Some(path) = item["savedPath"].as_str().filter(|s| !s.is_empty()) {
+        let path = super::links::local_path(path, cwd)?;
+        let mut bytes = vec![];
+        fs::File::open(path)
+            .map_err(err)?
+            .take((LIMIT + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(err)?;
+        return store(state, &bytes);
+    }
+    let result = item["result"].as_str().ok_or("图片生成未返回结果")?;
+    if result.len() > LIMIT * 4 / 3 + 1024 {
+        return Err("生成的图片过大".into());
+    }
+    let encoded = result
+        .strip_prefix("data:")
+        .and_then(|s| s.split_once(",").map(|(_, data)| data))
+        .unwrap_or(result);
+    store(
+        state,
+        &STANDARD.decode(encoded).map_err(|_| "生成的图片数据无效")?,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retains_generated_images_from_base64_and_saved_paths() {
+        let state = super::super::tests::fixture();
+        let bytes = b"\x89PNG\r\n\x1a\nfixture";
+        let cwd = &state.root;
+        let item = json!({"result": STANDARD.encode(bytes)});
+        let id = generated(&state, &item, cwd).unwrap();
+        assert_eq!(fs::read(path(&state, &id).unwrap()).unwrap(), bytes);
+        fs::write(cwd.join("output.png"), bytes).unwrap();
+        let id = generated(&state, &json!({"savedPath":"output.png","result":""}), cwd).unwrap();
+        fs::remove_file(cwd.join("output.png")).unwrap();
+        assert_eq!(fs::read(path(&state, &id).unwrap()).unwrap(), bytes);
+        assert!(generated(&state, &json!({"result":"bad result"}), cwd).is_err());
+    }
     #[test]
     fn rejects_unknown_types_oversize_and_traversal() {
         let state = super::super::tests::fixture();

@@ -24,6 +24,7 @@ export interface FileAttachment {
   size: number;
 }
 export interface Message {
+  generatedImages?: GeneratedImage[];
   files?: FileAttachment[];
   role: "user" | "assistant";
   content: string;
@@ -82,10 +83,18 @@ export interface Usage {
   incomplete: number;
 }
 export interface FlowEvent {
+  image?: GeneratedImage;
   kind: string;
   text?: string;
   id?: string;
   detail?: string;
   operation?: string;
   step?: WorkStep;
+}
+
+export interface GeneratedImage {
+  id: string;
+  status: "running" | "completed" | "failed";
+  imageId?: string;
+  error?: string;
 }

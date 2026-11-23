@@ -21,7 +21,7 @@ fn without_location(target: &str) -> &str {
     path
 }
 
-fn local_path(target: &str, cwd: &Path) -> Result<PathBuf, String> {
+pub(super) fn local_path(target: &str, cwd: &Path) -> Result<PathBuf, String> {
     if target.contains('\0') || target.trim().is_empty() {
         return Err("文件地址无效".into());
     }
@@ -61,6 +61,7 @@ pub(super) async fn flow_open_result(
     state: tauri::State<'_, FlowState>,
     target: String,
     cwd: Option<String>,
+    action: Option<String>,
 ) -> Result<(), String> {
     if target.starts_with("https://") || target.starts_with("http://") {
         return crate::browser::open(&target);
@@ -70,7 +71,50 @@ pub(super) async fn flow_open_result(
         .map(PathBuf::from)
         .unwrap_or_else(|| state.root.join("workspace"));
     let path = local_path(&target, &cwd)?;
+    if action.as_deref() == Some("reveal") {
+        return reveal_local(&path);
+    }
     open_local(&path)
+}
+
+#[tauri::command]
+pub(super) fn flow_result_path(
+    state: tauri::State<'_, FlowState>,
+    target: String,
+    cwd: Option<String>,
+) -> Result<String, String> {
+    let cwd = cwd
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.root.join("workspace"));
+    let path = local_path(&target, &cwd)?;
+    let display = path.to_string_lossy();
+    Ok(display
+        .strip_prefix("\\\\?\\")
+        .unwrap_or(&display)
+        .to_owned())
+}
+
+fn reveal_local(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let display = path.to_string_lossy();
+        let display = display.strip_prefix("\\\\?\\").unwrap_or(&display);
+        std::process::Command::new("explorer.exe")
+            .arg(if path.is_dir() {
+                display.to_owned()
+            } else {
+                format!("/select,{display}")
+            })
+            .spawn()
+            .map_err(err)?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("当前版本仅支持 Windows".into())
+    }
 }
 
 fn open_local(path: &Path) -> Result<(), String> {

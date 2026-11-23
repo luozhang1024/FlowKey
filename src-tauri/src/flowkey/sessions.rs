@@ -272,7 +272,8 @@ async fn execute(
             },
             line = stdout.next_line() => {
                 let line = match line { Ok(Some(v)) => v, _ => break Err("任务引擎提前退出，请检查模型兼容性或修复组件".into()) };
-                if line.len() > 8*1024*1024 { break Err("任务输出超过限制".into()); }
+                // A 10 MiB image expands to about 14 MiB in a base64 result item.
+                if line.len() > 16*1024*1024 { break Err("任务输出超过限制".into()); }
                 let Ok(event) = serde_json::from_str::<Value>(&line) else { continue; };
                 if event.get("error").is_some() && event.get("id").is_some() {
                     break Err(scrub(event["error"]["message"].as_str().unwrap_or("任务请求被拒绝"),secret));
@@ -320,7 +321,16 @@ async fn execute(
                     "item/started" | "item/completed" => {
                         let item=&p["item"];
                         let completed = method == "item/completed";
-                        if completed && item["type"]=="agentMessage" {
+                        if item["type"] == "imageGeneration" {
+                            let mut image = json!({"id":item["id"],"status":if completed {"completed"} else {"running"}});
+                            if completed {
+                                match images::generated(state, item, &cwd) {
+                                    Ok(id) => image["imageId"] = json!(id),
+                                    Err(error) => { image["status"] = json!("failed"); image["error"] = json!(scrub(&error, secret)); }
+                                }
+                            }
+                            let _ = channel.send(json!({"kind":"image","image":image}));
+                        } else if completed && item["type"]=="agentMessage" {
                             let id = item["id"].as_str().unwrap_or("");
                             let partial = streamed.remove(id).unwrap_or_default();
                             let text = item["text"].as_str().filter(|text| !text.is_empty()).unwrap_or(&partial);

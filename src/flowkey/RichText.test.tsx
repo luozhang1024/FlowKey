@@ -18,6 +18,52 @@ afterEach(() => {
 });
 
 describe("result links", () => {
+  it("copies the resolved native path from the file menu", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.mocked(invoke).mockResolvedValueOnce("D:/Test/演示.pptx");
+    render(<RichText text="[演示](演示.pptx:2)" cwd="D:/Test" />);
+    fireEvent.contextMenu(screen.getByRole("link"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "复制路径" }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("D:/Test/演示.pptx"),
+    );
+  });
+  it("replaces the browser menu with native file actions", async () => {
+    render(<RichText text="[演示](演示.pptx)" cwd="D:/Test" />);
+    fireEvent.contextMenu(screen.getByRole("link"), {
+      clientX: 100,
+      clientY: 120,
+    });
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "在资源管理器中打开" }),
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("flow_open_result", {
+        target: "演示.pptx",
+        cwd: "D:/Test",
+        action: "reveal",
+      }),
+    );
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("renders local Markdown images through the native image reader", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce("data:image/png;base64,fixture");
+    render(<RichText text="![小狗](<D:/Test/My Dog.png>)" cwd="D:/Test" />);
+    const image = await screen.findByRole("img", { name: "小狗" });
+    expect(image.getAttribute("src")).toBe("data:image/png;base64,fixture");
+    expect(invoke).toHaveBeenCalledWith("flow_result_image", {
+      target: "D:/Test/My Dog.png",
+      cwd: "D:/Test",
+    });
+    fireEvent.error(image);
+    expect(screen.getByRole("alert").textContent).toContain("图片加载失败");
+  });
   it("opens the screenshot's inline Windows path with its conversation directory", async () => {
     render(
       <RichText
