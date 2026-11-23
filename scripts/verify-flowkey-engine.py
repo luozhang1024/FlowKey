@@ -14,6 +14,7 @@ class ToolFixture(BaseHTTPRequestHandler):
     turn = 0
     expected_effort = None
     expect_image = False
+    generate_image = False
     def log_message(self,*args):pass
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -29,12 +30,17 @@ class ToolFixture(BaseHTTPRequestHandler):
         item=({'id':'fc_proof','type':'function_call','call_id':'call_proof','name':'exec_command',
                'arguments':json.dumps({'cmd':"Set-Content -LiteralPath flowkey-proof.txt -Value 'FlowKey fixture'",'sandbox_permissions':'require_escalated','justification':'Write the user-requested test file in the selected folder.'})}
               if first else {'id':'msg_proof','type':'message','role':'assistant','status':'completed','content':[{'type':'output_text','text':'Task fixture completed.','annotations':[]}]})
-        response={'id':'resp_proof','object':'response','created_at':1700000000,'status':'completed','model':body['model'],'output':[item],
+        output = [item]
+        if not first and self.generate_image:
+            output.insert(0, {'type':'image_generation_call','id':'ig_fixture','status':'completed','revised_prompt':'A small dog.',
+                              'result':'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6n3sAAAAASUVORK5CYII='})
+        response={'id':'resp_proof','object':'response','created_at':1700000000,'status':'completed','model':body['model'],'output':output,
                   'usage':{'input_tokens':100,'output_tokens':10,'total_tokens':110,'input_tokens_details':{'cached_tokens':0}}}
-        events=[{'type':'response.created','response':{**response,'output':[],'status':'in_progress'}},
-                {'type':'response.output_item.added','output_index':0,'item':{**item,'status':'in_progress'}},
-                {'type':'response.output_item.done','output_index':0,'item':item},
-                {'type':'response.completed','response':response}]
+        events=[{'type':'response.created','response':{**response,'output':[],'status':'in_progress'}}]
+        for index, result in enumerate(output):
+            events.extend([{'type':'response.output_item.added','output_index':index,'item':{**result,'status':'in_progress'}},
+                           {'type':'response.output_item.done','output_index':index,'item':result}])
+        events.append({'type':'response.completed','response':response})
         data=''.join('event: '+e['type']+'\ndata: '+json.dumps(e)+'\n\n' for e in events).encode()
         self.send_response(200);self.send_header('Content-Type','text/event-stream');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
 

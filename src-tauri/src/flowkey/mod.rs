@@ -1,5 +1,6 @@
 //! FlowKey desktop application: private runtime, credentials and local conversations.
 mod files;
+mod image_history;
 mod images;
 mod links;
 mod runtime;
@@ -10,7 +11,7 @@ mod window;
 
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
 use tauri::Manager;
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
@@ -18,7 +19,7 @@ pub const API: &str = "https://aicodelink.top/v1";
 pub struct FlowState {
     pub root: PathBuf,
     pub runtime_source: PathBuf,
-    pub active: Mutex<Option<mpsc::UnboundedSender<Value>>>,
+    active: Mutex<HashMap<String, sessions::ActiveRun>>,
     pub mutation: AsyncMutex<()>,
 }
 
@@ -218,7 +219,7 @@ fn flow_open_card_shop() -> Result<(), String> {
     crate::browser::open("https://qmb3568-shop.cpolar.cn/")
 }
 fn active(state: &FlowState) -> bool {
-    state.active.lock().unwrap().is_some()
+    !state.active.lock().unwrap().is_empty()
 }
 
 #[tauri::command]
@@ -243,6 +244,15 @@ async fn flow_snapshot(state: tauri::State<'_, FlowState>) -> Result<Value, Stri
                             message["status"] = json!("interrupted");
                         }
                     }
+                }
+                if value["imageHistoryRecovered"] != true
+                    && image_history::hydrate(&state, &mut value).is_ok()
+                {
+                    db.execute(
+                        "UPDATE documents SET value=?1 WHERE kind='conversation' AND id=?2",
+                        params![value.to_string(), value["id"].as_str().unwrap_or("")],
+                    )
+                    .map_err(err)?;
                 }
             }
             match kind.as_str() {
@@ -503,7 +513,7 @@ pub fn run() {
             app.manage(FlowState {
                 root,
                 runtime_source,
-                active: Mutex::new(None),
+                active: Mutex::new(HashMap::new()),
                 mutation: AsyncMutex::new(()),
             });
             Ok(())
@@ -657,7 +667,7 @@ mod tests {
             root,
             runtime_source: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../build/flowkey-runtime"),
-            active: Mutex::new(None),
+            active: Mutex::new(HashMap::new()),
             mutation: AsyncMutex::new(()),
         }
     }

@@ -231,10 +231,29 @@ export function FlowKey() {
   useEffect(() => {
     localStorage.setItem("flowkey-reasoning-effort", effort);
   }, [effort]);
-  const [busy, setBusy] = useState(false),
-    [status, setStatus] = useState(""),
-    [error, setError] = useState(""),
-    [notice, setNotice] = useState("");
+  const [runs, setRuns] = useState<
+    Record<
+      string,
+      {
+        id: string;
+        status: string;
+        approval: FlowEvent | null;
+        error?: string;
+        active: boolean;
+      }
+    >
+  >({});
+  const runsRef = useRef(runs);
+  const activeRun = runs[selected];
+  const busy = !!activeRun?.active;
+  const anyBusy = Object.values(runs).some((run) => run.active);
+  const status = activeRun?.status || "";
+  const approval = activeRun?.approval || null;
+  const [globalError, setError] = useState("");
+  const error = activeRun?.error || globalError;
+  const setApproval = (value: FlowEvent | null) =>
+    setRun(selected, { approval: value });
+  const [notice, setNotice] = useState("");
   const [settings, setSettings] = useState(""),
     [sidebar, setSidebar] = useState(true),
     [instruction, setInstruction] = useState(
@@ -242,6 +261,12 @@ export function FlowKey() {
     );
   const [images, setImages] = useState<string[]>([]);
   const [files, setFiles] = useState<FileAttachment[]>([]);
+  const conversationDrafts = useRef(
+    new Map<
+      string,
+      { text: string; images: string[]; files: FileAttachment[] }
+    >(),
+  );
   const [windowPreferences, setWindowPreferences] = useState<{
     autostart: boolean;
     closeToTray: boolean;
@@ -254,8 +279,7 @@ export function FlowKey() {
   useEffect(() => {
     localStorage.setItem("flowkey-instruction", instruction);
   }, [instruction]);
-  const [approval, setApproval] = useState<FlowEvent | null>(null),
-    [card, setCard] = useState(""),
+  const [card, setCard] = useState(""),
     [activating, setActivating] = useState(false);
   const [cardEditor, setCardEditor] = useState(false),
     [editingCard, setEditingCard] = useState<string | null>(null),
@@ -288,7 +312,7 @@ export function FlowKey() {
     () => localStorage.getItem("flowkey-theme") || "light",
   );
   const current = conversations.find((c) => c.id === selected);
-  const currentRef = useRef<Conversation | null>(null),
+  const liveConversations = useRef(new Map<string, Conversation>()),
     bottom = useRef<HTMLDivElement>(null),
     started = useRef(false);
   useEffect(() => {
@@ -321,18 +345,20 @@ export function FlowKey() {
         .catch((e) => setError(String(e)));
   }, [settings, days]);
   useEffect(() => {
-    if (!busy) return;
+    if (!anyBusy) return;
     const timer = window.setInterval(() => {
-      if (currentRef.current) void save(currentRef.current).catch(() => {});
+      for (const [id, conversation] of liveConversations.current) {
+        if (runsRef.current[id]?.active)
+          void save(conversation).catch(() => {});
+      }
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [busy]);
+  }, [anyBusy]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (
         event.ctrlKey &&
         event.key.toLowerCase() === "n" &&
-        !busy &&
         phase === "chat"
       ) {
         event.preventDefault();
@@ -410,21 +436,44 @@ export function FlowKey() {
     }
   }
   function update(c: Conversation) {
-    currentRef.current = c;
+    liveConversations.current.set(c.id, c);
     setConversations((prev) => [c, ...prev.filter((v) => v.id !== c.id)]);
+  }
+  function setRun(id: string, changes: Partial<(typeof runs)[string]>) {
+    const previous = runsRef.current[id] || {
+      id: "",
+      status: "",
+      approval: null,
+      active: false,
+    };
+    runsRef.current = { ...runsRef.current, [id]: { ...previous, ...changes } };
+    setRuns(runsRef.current);
   }
   async function save(c: Conversation) {
     await invoke("flow_save", { kind: "conversation", value: c });
   }
   function fresh() {
-    if (busy) return;
+    if (selected)
+      conversationDrafts.current.set(selected, { text: draft, images, files });
     setSelected("");
     setDraft("");
     setError("");
-    setStatus("");
     setCwd("");
     setImages([]);
     setFiles([]);
+  }
+  function selectConversation(c: Conversation) {
+    if (selected === c.id) return;
+    conversationDrafts.current.set(selected, { text: draft, images, files });
+    const saved = conversationDrafts.current.get(c.id);
+    setSelected(c.id);
+    setDraft(saved?.text || "");
+    setImages(saved?.images || []);
+    setFiles(saved?.files || []);
+    setModel(c.model);
+    setCwd(c.cwd);
+    if (c.reasoningEffort) setEffort(c.reasoningEffort);
+    setError("");
   }
   async function chooseFolder() {
     const result = await open({
@@ -442,7 +491,8 @@ export function FlowKey() {
     }
   }
   async function send() {
-    if (busy || working || phase === "boot") return;
+    if (runsRef.current[selected]?.active || working || phase === "boot")
+      return;
     if (!snapshot?.activated) {
       setSettings("卡密兑换");
       setCardEditor(true);
@@ -475,22 +525,39 @@ export function FlowKey() {
           content: "",
           status: "running",
           parts: [],
+          generatedImages:
+            /(?:生成|绘制|画|制作).{0,30}(?:图片|图像|插画|张图|幅图)/.test(
+              text,
+            )
+              ? [{ id: "pending-image", status: "running" }]
+              : [],
           startedAt: Date.now(),
         },
       ],
     };
     setSelected(c.id);
     update(c);
-    setBusy(true);
+    conversationDrafts.current.delete(c.id);
     setDraft("");
     setError("");
     setImages([]);
     setFiles([]);
-    setStatus("正在启动任务…");
     const id = uid();
+    const conversationId = c.id;
+    setRun(conversationId, {
+      id,
+      active: true,
+      status: "正在启动任务…",
+      approval: null,
+      error: "",
+    });
+    const setStatus = (status: string) => setRun(conversationId, { status });
+    const setApproval = (approval: FlowEvent | null) =>
+      setRun(conversationId, { approval });
     const mutate = (fn: (c: Conversation, m: Message) => void) => {
-      const next = structuredClone(currentRef.current!);
+      const next = structuredClone(c);
       fn(next, next.messages[next.messages.length - 1]);
+      c = next;
       update(next);
     };
     try {
@@ -528,6 +595,10 @@ export function FlowKey() {
           const image = e.image;
           mutate((_, m) => {
             const images = (m.generatedImages ??= []);
+            const pending = images.findIndex(
+              (entry) => entry.id === "pending-image",
+            );
+            if (pending >= 0) images.splice(pending, 1);
             const index = images.findIndex((entry) => entry.id === image.id);
             if (index < 0) images.push(image);
             else images[index] = image;
@@ -560,6 +631,7 @@ export function FlowKey() {
         {
           run: {
             id,
+            conversationId,
             threadId: c.threadId || null,
             model,
             cwd: c.cwd || null,
@@ -578,26 +650,32 @@ export function FlowKey() {
         m.content = result.text || m.content;
         m.status = "completed";
         m.finishedAt = Date.now();
+        for (const image of m.generatedImages || []) {
+          if (image.status === "running") {
+            image.status = "failed";
+            image.error =
+              "本次回复未收到图片结果，请重试或检查模型是否支持图片生成。";
+          }
+        }
       });
       setStatus("");
     } catch (e) {
-      setError(String(e));
+      setRun(conversationId, { error: String(e) });
       mutate((_, m) => {
         m.status = "interrupted";
         m.finishedAt = Date.now();
       });
       setStatus("");
     } finally {
-      setBusy(false);
       setApproval(null);
-      if (currentRef.current)
-        await save(currentRef.current).catch((e) =>
-          setError("保存对话失败：" + String(e)),
-        );
+      await save(c).catch((e) =>
+        setRun(conversationId, { error: "保存对话失败：" + String(e) }),
+      );
+      setRun(conversationId, { active: false });
     }
   }
   async function remove(c: Conversation) {
-    if (busy) return;
+    if (anyBusy) return;
     if (
       !(await confirm("删除这条对话？工作文件夹中的文件不会被删除。", {
         title: "删除对话",
@@ -702,14 +780,14 @@ export function FlowKey() {
         placeholder="粘贴你收到的卡密"
         value={card}
         onChange={(e) => setCard(e.target.value)}
-        disabled={activating || busy || working}
+        disabled={activating || anyBusy || working}
       />
       <button type="button" onClick={() => setShowCard(!showCard)}>
         {showCard ? "隐藏卡密" : "查看卡密"}
       </button>
       <fieldset
         className="fk-card-images"
-        disabled={activating || busy || working}
+        disabled={activating || anyBusy || working}
       >
         <legend>选择卡面</legend>
         {cardImages.map((src, index) => (
@@ -727,7 +805,7 @@ export function FlowKey() {
       </fieldset>
       <button
         className="fk-primary"
-        disabled={!card.trim() || activating || busy || working}
+        disabled={!card.trim() || activating || anyBusy || working}
       >
         {activating ? "正在验证…" : editingCard ? "保存更新" : "验证并开始使用"}
       </button>
@@ -744,7 +822,13 @@ export function FlowKey() {
       {error && (
         <div role="alert" className="fk-alert error">
           {error}
-          <button aria-label="关闭错误" onClick={() => setError("")}>
+          <button
+            aria-label="关闭错误"
+            onClick={() => {
+              setError("");
+              setRun(selected, { error: "" });
+            }}
+          >
             ×
           </button>
         </div>
@@ -797,7 +881,7 @@ export function FlowKey() {
                 <Icon name="panel" />
               </button>
             </div>
-            <button className="fk-new" onClick={fresh} disabled={busy}>
+            <button className="fk-new" onClick={fresh}>
               <Icon name="plus" />
               新建对话<span>Ctrl N</span>
             </button>
@@ -824,30 +908,28 @@ export function FlowKey() {
                     className={`fk-history-row ${selected === c.id ? "selected" : ""}`}
                   >
                     <button
-                      disabled={busy}
-                      onClick={() => {
-                        setSelected(c.id);
-                        setModel(c.model);
-                        setCwd(c.cwd);
-                        if (c.reasoningEffort) setEffort(c.reasoningEffort);
-                        setError("");
-                      }}
+                      onClick={() => selectConversation(c)}
                       title={c.title}
                     >
                       {c.title}
+                      {runs[c.id]?.active && (
+                        <span className="fk-history-running" aria-hidden="true">
+                          {runs[c.id].approval ? "待确认" : "回复中"}
+                        </span>
+                      )}
                     </button>
                     <div>
                       <button
                         aria-label={`重命名 ${c.title}`}
                         onClick={() => void action(() => rename(c))}
-                        disabled={busy}
+                        disabled={!!runs[c.id]?.active}
                       >
                         ✎
                       </button>
                       <button
                         aria-label={`删除 ${c.title}`}
                         onClick={() => void action(() => remove(c))}
-                        disabled={busy}
+                        disabled={anyBusy}
                       >
                         ×
                       </button>
@@ -1118,6 +1200,7 @@ export function FlowKey() {
                     onClick={() =>
                       void action(async () => {
                         await invoke("flow_control", {
+                          runId: activeRun?.id,
                           message: { id: approval.id, allow: false },
                         });
                         setApproval(null);
@@ -1131,6 +1214,7 @@ export function FlowKey() {
                     onClick={() =>
                       void action(async () => {
                         await invoke("flow_control", {
+                          runId: activeRun?.id,
                           message: { id: approval.id, allow: true },
                         });
                         setApproval(null);
@@ -1218,6 +1302,7 @@ export function FlowKey() {
               onSend={() => void send()}
               onStop={() =>
                 void invoke("flow_control", {
+                  runId: activeRun?.id,
                   message: { type: "cancel" },
                 }).catch((e) => setError(String(e)))
               }
@@ -1418,7 +1503,7 @@ export function FlowKey() {
                     <button
                       className="fk-icon"
                       aria-label="添加卡密"
-                      disabled={busy || working || activating}
+                      disabled={anyBusy || working || activating}
                       onClick={() => {
                         closeCardEditor();
                         setCardImage(((snapshot?.cards?.length || 0) % 6) + 1);
@@ -1446,7 +1531,7 @@ export function FlowKey() {
                           aria-label={`使用 ${entry.label}`}
                           aria-pressed={entry.selected}
                           disabled={
-                            busy || working || activating || entry.selected
+                            anyBusy || working || activating || entry.selected
                           }
                           onClick={() =>
                             void action(async () => {
@@ -1474,7 +1559,7 @@ export function FlowKey() {
                             {entry.selected ? "当前使用" : "点击卡片切换"}
                           </span>
                           <button
-                            disabled={busy || working || activating}
+                            disabled={anyBusy || working || activating}
                             onClick={() =>
                               void action(async () => {
                                 const value = await invoke<string>(
@@ -1492,7 +1577,7 @@ export function FlowKey() {
                             编辑
                           </button>
                           <button
-                            disabled={busy || working || activating}
+                            disabled={anyBusy || working || activating}
                             onClick={() =>
                               void action(async () => {
                                 if (
@@ -1706,7 +1791,7 @@ export function FlowKey() {
                       {working ? "读取中…" : "发现技能"}
                     </button>
                     <button
-                      disabled={working || busy}
+                      disabled={working || anyBusy}
                       onClick={() => void action(importSkill)}
                     >
                       导入 ZIP
@@ -1719,7 +1804,7 @@ export function FlowKey() {
                         <div key={path}>
                           <span>{path.split("/").at(-1)}</span>
                           <button
-                            disabled={working || busy}
+                            disabled={working || anyBusy}
                             onClick={() =>
                               void action(async () => {
                                 const result = await invoke<{
@@ -1749,7 +1834,7 @@ export function FlowKey() {
                       <p>{s.description.slice(0, 240)}</p>
                       <div>
                         <button
-                          disabled={working || busy}
+                          disabled={working || anyBusy}
                           onClick={() =>
                             void action(async () =>
                               setSkills(
@@ -1764,7 +1849,7 @@ export function FlowKey() {
                           {s.enabled ? "停用" : "启用"}
                         </button>
                         <button
-                          disabled={working || busy || s.enabled}
+                          disabled={working || anyBusy || s.enabled}
                           onClick={() =>
                             void action(async () =>
                               setSkills(

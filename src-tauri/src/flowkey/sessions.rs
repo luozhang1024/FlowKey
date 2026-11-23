@@ -7,6 +7,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     id: String,
+    #[serde(default)]
+    conversation_id: Option<String>,
     thread_id: Option<String>,
     model: String,
     cwd: Option<String>,
@@ -62,16 +64,59 @@ impl PermissionMode {
     }
 }
 
+pub(super) struct ActiveRun {
+    conversation_id: Option<String>,
+    thread_id: Option<String>,
+    sender: mpsc::UnboundedSender<Value>,
+}
+
 #[tauri::command]
-pub fn flow_control(state: tauri::State<'_, FlowState>, message: Value) -> Result<(), String> {
+pub fn flow_control(
+    state: tauri::State<'_, FlowState>,
+    run_id: String,
+    message: Value,
+) -> Result<(), String> {
+    control_sender(&state, &run_id)?
+        .send(message)
+        .map_err(|_| "任务已结束".into())
+}
+
+fn control_sender(state: &FlowState, run_id: &str) -> Result<mpsc::UnboundedSender<Value>, String> {
     state
         .active
         .lock()
         .unwrap()
-        .as_ref()
-        .ok_or("当前没有运行中的任务")?
-        .send(message)
-        .map_err(|_| "任务已结束".into())
+        .get(run_id)
+        .map(|task| task.sender.clone())
+        .ok_or_else(|| "当前没有运行中的任务".into())
+}
+
+fn register(
+    state: &FlowState,
+    run: &Run,
+    sender: mpsc::UnboundedSender<Value>,
+) -> Result<(), String> {
+    if run.conversation_id.as_ref().is_some_and(|id| !valid_id(id)) {
+        return Err("对话标识无效".into());
+    }
+    let mut active = state.active.lock().unwrap();
+    if active.contains_key(&run.id)
+        || active.values().any(|task| {
+            run.conversation_id.is_some() && task.conversation_id == run.conversation_id
+                || run.thread_id.is_some() && task.thread_id == run.thread_id
+        })
+    {
+        return Err("这条对话已有任务运行中，请等待完成或先停止它".into());
+    }
+    active.insert(
+        run.id.clone(),
+        ActiveRun {
+            conversation_id: run.conversation_id.clone(),
+            thread_id: run.thread_id.clone(),
+            sender,
+        },
+    );
+    Ok(())
 }
 
 fn scrub(text: &str, secret: &str) -> String {
@@ -177,14 +222,10 @@ pub async fn flow_run(
             return Err("会话标识无效".into());
         }
         secret = key(&state)?;
-        let mut active = state.active.lock().unwrap();
-        if active.is_some() {
-            return Err("请先结束当前任务".into());
-        }
-        *active = Some(sender);
+        register(&state, &run, sender)?;
     }
     let result = execute(&state, &run, &secret, &on_event, &mut receiver).await;
-    state.active.lock().unwrap().take();
+    state.active.lock().unwrap().remove(&run.id);
     result
 }
 
@@ -255,10 +296,20 @@ async fn execute(
     let mut streamed = HashMap::<String, String>::new();
     let mut received_bytes = 0;
     let mut usage: Option<Value> = None;
+    let mut image_tail: Option<super::image_history::ImageTail> = None;
+    let mut image_ids = std::collections::HashSet::new();
+    let mut image_tick = tokio::time::interval(std::time::Duration::from_millis(300));
     let timeout = tokio::time::sleep(std::time::Duration::from_secs(1800));
     tokio::pin!(timeout);
     let result = loop {
         tokio::select! {
+            _ = image_tick.tick() => {
+                if let Some(tail) = &mut image_tail {
+                    for event in tail.poll(state, &cwd) {
+                        if image_ids.insert(event["image"]["id"].as_str().unwrap_or("").to_owned()) { let _ = channel.send(event); }
+                    }
+                }
+            },
             _ = &mut timeout => break Err("任务超时，已停止；已发生的文件修改不会自动撤销".into()),
             control = controls.recv() => {
                 let Some(control) = control else { break Err("任务控制已关闭".into()); };
@@ -281,13 +332,17 @@ async fn execute(
                 if event["id"] == 1 && event.get("result").is_some() {
                     let _ = channel.send(json!({"kind":"status","text":"正在准备会话…"}));
                     if let Err(e) = write(&mut stdin,json!({"method":"initialized","params":{}})).await {break Err(e);}
-                    let mut params = json!({"model":run.model,"modelProvider":"flowkey","cwd":cwd,"approvalPolicy":approval_policy,"sandbox":sandbox});
+                    let mut params = json!({"model":run.model,"modelProvider":"flowkey","cwd":cwd,"approvalPolicy":approval_policy,"sandbox":sandbox,"experimentalRawEvents":true});
                     if let Some(instructions) = &run.instructions { params["developerInstructions"] = json!(instructions); }
                     let method = if thread.is_empty() { "thread/start" } else { params["threadId"]=json!(thread); "thread/resume" };
                     if let Err(e) = write(&mut stdin,json!({"id":2,"method":method,"params":params})).await {break Err(e);}
                 } else if event["id"] == 2 && event.get("result").is_some() {
                     thread = event["result"]["thread"]["id"].as_str().unwrap_or("").into();
+                    if let Some(path) = event["result"]["thread"]["path"].as_str() {
+                        image_tail = Some(super::image_history::ImageTail::new(PathBuf::from(path)));
+                    }
                     if thread.is_empty() { break Err("任务引擎未返回会话标识".into()); }
+                    if let Some(task) = state.active.lock().unwrap().get_mut(&run.id) { task.thread_id = Some(thread.clone()); }
                     let _ = channel.send(json!({"kind":"thread","id":thread}));
                     let _ = channel.send(json!({"kind":"status","text":"正在思考…"}));
                     let mut params = json!({"threadId":thread,"input":input,"approvalPolicy":approval_policy,"sandboxPolicy":sandbox_policy});
@@ -296,6 +351,9 @@ async fn execute(
                 }
                 let method = event["method"].as_str().unwrap_or("");
                 let p = &event["params"];
+                if p["item"]["type"] == "image_generation_call" && image_ids.insert(p["item"]["id"].as_str().unwrap_or("").to_owned()) {
+                    let _ = channel.send(super::image_history::image_event(state, &p["item"], &cwd));
+                }
                 if event.get("id").is_some() && !method.is_empty() {
                     if ["item/commandExecution/requestApproval","item/fileChange/requestApproval"].contains(&method) {
                         let id = event["id"].to_string();
@@ -324,6 +382,7 @@ async fn execute(
                         if item["type"] == "imageGeneration" {
                             let mut image = json!({"id":item["id"],"status":if completed {"completed"} else {"running"}});
                             if completed {
+                                image_ids.insert(item["id"].as_str().unwrap_or("").to_owned());
                                 match images::generated(state, item, &cwd) {
                                     Ok(id) => image["imageId"] = json!(id),
                                     Err(error) => { image["status"] = json!("failed"); image["error"] = json!(scrub(&error, secret)); }
@@ -358,6 +417,13 @@ async fn execute(
     };
     let _ = child.kill().await;
     let _ = child.wait().await;
+    if let Some(tail) = &mut image_tail {
+        for event in tail.poll(state, &cwd) {
+            if image_ids.insert(event["image"]["id"].as_str().unwrap_or("").to_owned()) {
+                let _ = channel.send(event);
+            }
+        }
+    }
     drain.abort();
     let usage_value = usage.unwrap_or(Value::Null);
     let count = |name: &str| {
@@ -389,6 +455,52 @@ async fn execute(
 mod tests {
     use super::*;
     use std::io::BufRead;
+    #[test]
+    fn parallel_conversations_route_controls_to_their_own_tasks() {
+        let state = super::super::tests::fixture();
+        let run = |id: &str, conversation: &str, thread: &str| {
+            serde_json::from_value::<Run>(json!({"id":id,"conversationId":conversation,"threadId":thread,"model":"fixture","text":"hello","cwd":null,"instructions":null,"reasoningEffort":null})).unwrap()
+        };
+        let (sender_a, mut receiver_a) = mpsc::unbounded_channel();
+        let (sender_b, mut receiver_b) = mpsc::unbounded_channel();
+        register(
+            &state,
+            &run("run-a", "conversation-a", "thread-a"),
+            sender_a.clone(),
+        )
+        .unwrap();
+        register(
+            &state,
+            &run("run-b", "conversation-b", "thread-b"),
+            sender_b,
+        )
+        .unwrap();
+        assert!(register(
+            &state,
+            &run("duplicate", "conversation-a", "other-thread"),
+            sender_a.clone()
+        )
+        .is_err());
+        assert!(register(
+            &state,
+            &run("duplicate", "other-conversation", "thread-a"),
+            sender_a
+        )
+        .is_err());
+        control_sender(&state, "run-b")
+            .unwrap()
+            .send(json!({"type":"cancel"}))
+            .unwrap();
+        assert_eq!(receiver_b.try_recv().unwrap()["type"], "cancel");
+        assert!(receiver_a.try_recv().is_err());
+        state.active.lock().unwrap().remove("run-b");
+        assert!(control_sender(&state, "run-b").is_err());
+        control_sender(&state, "run-a")
+            .unwrap()
+            .send(json!({"id":"approval","allow":true}))
+            .unwrap();
+        assert_eq!(receiver_a.try_recv().unwrap()["allow"], true);
+    }
     #[test]
     fn work_event_preserves_chinese_and_hides_credentials_without_cutting_json() {
         let item = json!({
@@ -452,6 +564,7 @@ mod tests {
             .arg("--tool")
             .arg("--expect-high-effort")
             .arg("--expect-image")
+            .arg("--generate-image")
             .current_dir(&repo)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -489,6 +602,7 @@ mod tests {
         fs::write(state.root.join("images/fixture-image"), png).unwrap();
         let run = Run {
             id: uuid::Uuid::new_v4().to_string(),
+            conversation_id: None,
             thread_id: None,
             model: "fixture-model".into(),
             cwd: Some(state.root.join("workspace").to_string_lossy().into()),
@@ -518,6 +632,18 @@ mod tests {
         );
         assert!(!result["threadId"].as_str().unwrap().is_empty());
         assert!(state.root.join("workspace/flowkey-proof.txt").exists());
+        {
+            let captured = events.lock().unwrap();
+            let image = captured
+                .iter()
+                .find(|event| event["kind"] == "image" && event["image"]["status"] == "completed")
+                .expect("The real native runtime must deliver generated image bytes to the UI");
+            assert!(
+                images::path(&state, image["image"]["imageId"].as_str().unwrap())
+                    .unwrap()
+                    .is_file()
+            );
+        }
         assert!(events
             .lock()
             .unwrap()
@@ -548,6 +674,7 @@ mod tests {
         let (sender, mut controls) = mpsc::unbounded_channel();
         let resumed = Run {
             id: uuid::Uuid::new_v4().to_string(),
+            conversation_id: None,
             thread_id: result["threadId"].as_str().map(str::to_owned),
             model: "fixture-model".into(),
             cwd: run.cwd.clone(),
@@ -570,6 +697,16 @@ mod tests {
         assert_eq!(continuation["threadId"], result["threadId"]);
         assert!(!continuation["text"].as_str().unwrap().is_empty());
         assert_eq!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event["kind"] == "image" && event["image"]["status"] == "completed")
+                .count(),
+            2,
+            "Resumed conversations must also deliver generated images"
+        );
+        assert_eq!(
             database(&state)
                 .unwrap()
                 .query_row("SELECT input FROM usage WHERE id=?", [&resumed.id], |r| r
@@ -586,6 +723,7 @@ mod tests {
         ] {
             let switched = Run {
                 id: uuid::Uuid::new_v4().to_string(),
+                conversation_id: None,
                 thread_id: result["threadId"].as_str().map(str::to_owned),
                 model: "fixture-model".into(),
                 cwd: run.cwd.clone(),
@@ -609,8 +747,45 @@ mod tests {
             assert!(!reply["text"].as_str().unwrap().is_empty());
         }
         sender.send(json!({"type":"cancel"})).unwrap();
+        // Two native app-server processes share the private home but keep separate turns and controls.
+        let parallel = |name: &str| {
+            serde_json::from_value::<Run>(json!({
+            "id":uuid::Uuid::new_v4().to_string(), "conversationId":name,
+            "threadId":null, "model":"fixture-model", "cwd":run.cwd,
+            "text":"Generate a small fixture image", "instructions":null, "reasoningEffort":"high", "permissionMode":"auto"
+        })).unwrap()
+        };
+        let first = parallel("parallel-a");
+        let second = parallel("parallel-b");
+        let (sender_a, mut receiver_a) = mpsc::unbounded_channel();
+        let (sender_b, mut receiver_b) = mpsc::unbounded_channel();
+        register(&state, &first, sender_a).unwrap();
+        register(&state, &second, sender_b).unwrap();
+        let (first_result, second_result) = tokio::join!(
+            execute(
+                &state,
+                &first,
+                "loopback-fixture-token",
+                &channel,
+                &mut receiver_a
+            ),
+            execute(
+                &state,
+                &second,
+                "loopback-fixture-token",
+                &channel,
+                &mut receiver_b
+            )
+        );
+        assert_ne!(
+            first_result.unwrap()["threadId"],
+            second_result.unwrap()["threadId"]
+        );
+        state.active.lock().unwrap().clear();
+
         let cancelled = Run {
             id: uuid::Uuid::new_v4().to_string(),
+            conversation_id: None,
             thread_id: None,
             model: "fixture-model".into(),
             cwd: run.cwd.clone(),

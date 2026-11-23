@@ -144,6 +144,35 @@ await context.addInitScript(() => {
       if (command === "flow_run") {
         window.__flowkeyLastRun = structuredClone(args.run);
         channel(args.onEvent, { kind: "thread", id: "fixture-thread" });
+        if (args.run.text.startsWith("并行任务")) {
+          window.__parallelRuns ??= {};
+          const task = { run: args.run, onEvent: args.onEvent };
+          window.__parallelRuns[args.run.text] = task;
+          channel(args.onEvent, {
+            kind: "delta",
+            id: "same-message-id",
+            text: `${args.run.text}的独立回复`,
+          });
+          channel(args.onEvent, {
+            kind: "approval",
+            id: "same-approval-id",
+            operation: args.run.text,
+            detail: "读取测试文件",
+          });
+          await new Promise((resolve, reject) => {
+            task.finish = resolve;
+            task.cancel = reject;
+          });
+          channel(args.onEvent, {
+            kind: "message",
+            id: "same-message-id",
+            text: `${args.run.text}已完成`,
+          });
+          return {
+            threadId: `thread-${args.run.conversationId}`,
+            text: `${args.run.text}已完成`,
+          };
+        }
         if (args.run.text === "帮我梳理项目结构") {
           await new Promise((resolve) => {
             window.__finishFlowkeyThinking = resolve;
@@ -219,6 +248,17 @@ await context.addInitScript(() => {
       }
       if (command === "flow_open_result") {
         window.__flowkeyLastOpened = structuredClone(args);
+        return;
+      }
+      if (command === "flow_control") {
+        window.__lastFlowControl = structuredClone(args);
+        const task = Object.values(window.__parallelRuns || {}).find(
+          (task) => task.run.id === args.runId,
+        );
+        if (!task) throw "任务不存在";
+        if (args.message.type === "cancel") task.cancel("任务已停止");
+        else
+          channel(task.onEvent, { kind: "approval_done", id: args.message.id });
         return;
       }
       if (command === "flow_usage")
@@ -544,6 +584,50 @@ try {
   await expect(
     page.getByText("docs/项目概览.md", { exact: true }),
   ).toBeVisible();
+  // Two real UI conversations with overlapping output and approval IDs must stay isolated.
+  await page.getByRole("button", { name: "新建对话" }).click();
+  await page.getByLabel("输入消息").fill("并行任务A");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("并行任务A");
+  await page
+    .getByRole("button", { name: "帮我梳理项目结构", exact: true })
+    .click();
+  await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page.getByLabel("输入消息").fill("保留在历史对话中的草稿");
+  await page.getByRole("button", { name: "新建对话" }).click();
+  await page.getByLabel("输入消息").fill("并行任务B");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("并行任务B");
+  await expect(page.locator(".fk-message.assistant")).toContainText(
+    "并行任务B的独立回复",
+  );
+  await expect(page.locator(".fk-message.assistant")).not.toContainText(
+    "并行任务A的独立回复",
+  );
+  await page.getByRole("button", { name: "仅允许这一次", exact: true }).click();
+  expect(await page.evaluate(() => window.__lastFlowControl.runId)).toBe(
+    await page.evaluate(() => window.__parallelRuns["并行任务B"].run.id),
+  );
+  await page.getByRole("button", { name: "停止任务", exact: true }).click();
+  await expect(page.getByText("任务已中断", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "并行任务A", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("并行任务A");
+  await expect(page.locator(".fk-message.assistant")).toContainText(
+    "并行任务A的独立回复",
+  );
+  await page.screenshot({ path: `${output}/parallel-conversations.png` });
+  await page.evaluate(() => window.__parallelRuns["并行任务A"].finish());
+  await expect(page.locator(".fk-message.assistant")).toContainText(
+    "并行任务A已完成",
+  );
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "帮我梳理项目结构", exact: true })
+    .click();
+  await expect(page.getByLabel("输入消息")).toHaveValue(
+    "保留在历史对话中的草稿",
+  );
   await page.getByRole("button", { name: "FlowKey 设置" }).click();
   await expect(page.getByText("2,840", { exact: true })).toBeVisible();
   await page.screenshot({ path: `${output}/statistics.png` });
