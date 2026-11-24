@@ -121,10 +121,6 @@ await context.addInitScript(() => {
           cards: snapshot.cards,
         };
       }
-      if (command === "flow_open_card_shop") {
-        window.__flowkeyShopOpened = true;
-        return;
-      }
       if (command === "flow_save") {
         const list =
           args.kind === "prompt" ? snapshot.prompts : snapshot.conversations;
@@ -765,8 +761,9 @@ try {
     page.getByRole("button", { name: "购买卡密", exact: true }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "FlowKey 设置", exact: true }).click();
-  await page.getByRole("button", { name: "购买卡密", exact: true }).click();
-  expect(await page.evaluate(() => window.__flowkeyShopOpened)).toBe(true);
+  await expect(
+    page.getByRole("button", { name: "购买卡密", exact: true }),
+  ).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(
     "qmb3568-shop.cpolar.cn",
   );

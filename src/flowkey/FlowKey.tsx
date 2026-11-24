@@ -1408,15 +1408,6 @@ export function FlowKey() {
                   {s}
                 </button>
               ))}
-              <button
-                onClick={() =>
-                  void action(async () => {
-                    await invoke("flow_open_card_shop");
-                  })
-                }
-              >
-                购买卡密
-              </button>
               <div className="fk-settings-brand">
                 <Mark small />
                 FlowKey

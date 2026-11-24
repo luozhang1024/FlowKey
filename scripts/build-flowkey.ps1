@@ -15,12 +15,6 @@ try {
     $installer = "src-tauri/target/release/bundle/nsis/FlowKey_${version}_x64-setup.exe"
     if (-not (Test-Path -LiteralPath $installer)) { throw 'Current installer not found' }
     Copy-Item -LiteralPath $installer -Destination $output -Force
-    & git archive --format=zip --prefix="FlowKey-$version/" -o (Join-Path $output "FlowKey-$version-source.zip") HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Source archive failed' }
-    $lines = Get-ChildItem -LiteralPath $output -File | Where-Object { $_.Extension -in '.exe', '.zip' } | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
-    [System.IO.File]::WriteAllLines((Join-Path $output 'SHA256SUMS.txt'), $lines, [System.Text.UTF8Encoding]::new($false))
-    & python scripts/verify-flowkey-package.py
-    if ($LASTEXITCODE -ne 0) { throw 'Installer/source verification failed' }
     # Public release repository contains binaries and release notes only.
     $publicOutput = Join-Path $output 'gitee-release'
     New-Item -ItemType Directory -Force $publicOutput | Out-Null
@@ -29,6 +23,9 @@ try {
     [System.IO.File]::WriteAllLines((Join-Path $publicOutput 'SHA256SUMS.txt'), @($publicHash), [System.Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath "docs/release-notes-v$version.md" -Destination (Join-Path $publicOutput 'RELEASE-NOTES.md') -Force
     Copy-Item -LiteralPath 'docs/gitee-release-guide.md' -Destination (Join-Path $publicOutput 'PUBLISH-GUIDE.md') -Force
+    Copy-Item -LiteralPath (Join-Path $publicOutput 'SHA256SUMS.txt') -Destination $output -Force
+    & python scripts/verify-flowkey-package.py
+    if ($LASTEXITCODE -ne 0) { throw 'Installer/release verification failed' }
     Write-Output "FlowKey installer: $output"
     Write-Output "Gitee upload files and instructions: $publicOutput"
 } finally { Pop-Location }

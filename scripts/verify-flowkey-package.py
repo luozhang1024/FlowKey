@@ -1,10 +1,8 @@
-"""Verify the actual installer script, archive and hashes after a FlowKey build."""
+"""Verify the actual installer script, binary-only release and hashes after a FlowKey build."""
 import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,21 +22,22 @@ def main():
     for resource in ("cc-switch-MIT", "AGPL-3.0-community", "vscode-icons-MIT", "LobeHub-Icons"):
         assert resource not in script, resource
 
-    archive = output / f"FlowKey-{version}-source.zip"
-    obsolete = ("backend/", "workbench/", "src/frontend/", "src/admin/", "src/shared/", "remote_repair.py", "repair.py", "start_workbench.py", "src-tauri/src/agent_rpc.py")
-    with zipfile.ZipFile(archive) as zipped:
-        prefix = f"FlowKey-{version}/"
-        assert not any(name.removeprefix(prefix).startswith(obsolete) for name in zipped.namelist())
-        for name in ("package.json", "src-tauri/tauri.conf.json", "src-tauri/src/lib.rs", "scripts/verify_chat_fixture.py"):
-            expected = subprocess.check_output(["git", "show", "HEAD:" + name], cwd=ROOT)
-            assert zipped.read(prefix + name) == expected, name
+    public = output / "gitee-release"
+    expected = {f"FlowKey_{version}_x64-setup.exe", "SHA256SUMS.txt", "RELEASE-NOTES.md", "PUBLISH-GUIDE.md"}
+    assert {p.name for p in public.iterdir()} == expected, "Unexpected public release files"
+    assert not list(output.rglob("*.zip")), "Release output must not contain source archives"
+    assert (public / "RELEASE-NOTES.md").read_bytes() == (ROOT / f"docs/release-notes-v{version}.md").read_bytes()
 
     installer = output / f"FlowKey_{version}_x64-setup.exe"
     assert installer.read_bytes()[:2] == b"MZ"
-    for line in (output / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
-        digest, name = line.split("  ", 1)
-        assert hashlib.sha256((output / name).read_bytes()).hexdigest() == digest, name
-    print(f"FlowKey {version}: installer agreement disabled; obsolete modules absent; source and SHA-256 verified.")
+    assert (public / installer.name).read_bytes() == installer.read_bytes()
+    for directory in (output, public):
+        lines = (directory / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 1
+        digest, name = lines[0].split("  ", 1)
+        assert name == installer.name
+        assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest, name
+    print(f"FlowKey {version}: installer agreement disabled; binary-only release and SHA-256 verified.")
 
 
 if __name__ == "__main__":

@@ -214,10 +214,6 @@ async fn flow_card_delete(state: tauri::State<'_, FlowState>, id: String) -> Res
     Ok(credential_view(&store))
 }
 
-#[tauri::command]
-fn flow_open_card_shop() -> Result<(), String> {
-    crate::browser::open("https://qmb3568-shop.cpolar.cn/")
-}
 fn active(state: &FlowState) -> bool {
     !state.active.lock().unwrap().is_empty()
 }
@@ -531,7 +527,6 @@ pub fn run() {
             flow_card_select,
             flow_card_read,
             flow_card_delete,
-            flow_open_card_shop,
             flow_save,
             flow_delete,
             flow_usage,

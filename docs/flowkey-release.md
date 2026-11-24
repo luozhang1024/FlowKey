@@ -2,10 +2,10 @@
 
 1. 使用一致的 SemVer：package.json、package-lock.json、Cargo.toml、Cargo.lock 和 tauri.conf.json。正式版标签为 `v<version>`，不得覆盖既有标签或强推。
 2. 完成前端单测、网页构建、FlowKey UI 验收、Rust 格式/Clippy/单测，以及原生引擎验收。准备官方固定版本离线资源并保留第三方许可。
-3. 提交经过验证的源码后执行 `npm run desktop:build`。脚本检查版本/标签及工作区，生成 Windows x64 NSIS 安装包、与提交匹配的源码 ZIP 和 SHA256SUMS.txt。
+3. 提交经过验证的源码后执行 `npm run desktop:build`。脚本检查版本/标签及工作区，生成 Windows x64 NSIS 安装包和 SHA256SUMS.txt，不生成源码压缩包。
 4. 运行 `node scripts/smoke-flowkey.mjs` 验证真实打包程序。仅在检查全部通过后，在相同提交上创建 annotated tag 并推送。
 5. 客户端发行使用公开 Gitee 仓库 https://gitee.com/luozhang52/flowkey-release ，标题为 `FlowKey v<version>`，标签为 `v<version>`。只上传安装包及其 SHA256SUMS.txt，描述使用对应版本说明。具体操作见 [Gitee 发布指南](gitee-release-guide.md)。公开发行仓库不包含私有应用源码或历史。
-6. 构建脚本保留私有源码 ZIP 供内部归档，并单独生成 `gitee-release/` 公开上传目录（安装包、仅包含安装包的校验文件、说明及发布指南）。不发布卡密、令牌、用户配置、缓存、日志或私有运行数据。`dist/` 不提交到源码仓库。
+6. 构建脚本单独生成 `gitee-release/` 公开上传目录（安装包、仅包含安装包的校验文件、说明及发布指南），校验目录仅含允许的发布文件。不发布源码、卡密、令牌、用户配置、缓存、日志或私有运行数据。`dist/` 不提交到源码仓库。
 
 ## 更新渠道
 
@@ -13,9 +13,9 @@
 
 旧版本仍指向旧 GitHub 更新源，需手动安装 1.0.2 后才能使用新渠道。Gitee 公开发行仓库仅用于发行，不改变本应用的源码授权。
 
-## 1.0.2 Gitee 更新包
+## 1.0.5 Gitee 更新包
 
-本次安装包及发布材料位于 `dist/flowkey/v1.0.2/`，公开上传文件位于其 `gitee-release/` 子目录。发布说明见 [v1.0.2](release-notes-v1.0.2.md)。构建和材料整理不会自动创建或发布 Gitee Release。
+本次安装包及发布材料位于 `dist/flowkey/v1.0.5/`，公开上传文件位于其 `gitee-release/` 子目录。发布说明见 [v1.0.5](release-notes-v1.0.5.md)。构建和材料整理不会自动创建或发布 Gitee Release。
 
 ## 1.0.1 清理包
 

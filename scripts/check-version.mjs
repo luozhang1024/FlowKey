@@ -84,7 +84,7 @@ if (process.argv.includes("--release")) {
   assert.equal(
     dirty,
     "",
-    "Commit the validated source before release packaging so the source ZIP matches the executable",
+    "Commit the validated changes before release packaging so the executable matches the commit",
   );
   console.log(
     `Release package: ${releaseTag} (${pkg.version.includes("-") ? "prerelease" : "stable"})`,
