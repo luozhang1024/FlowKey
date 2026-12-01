@@ -35,13 +35,13 @@ it("edits and resends the original text and attachments without mutating history
 it("cancels edits and reopens with the original content", () => {
   const onSend = vi.fn();
   render(<MessageActions message={source} disabled={false} onSend={onSend} />);
-  fireEvent.click(screen.getByText("编辑后重发"));
+  fireEvent.click(screen.getByRole("button", { name: "编辑后重发" }));
   fireEvent.change(screen.getByRole("textbox"), {
     target: { value: "取消的内容" },
   });
   fireEvent.click(screen.getByText("取消"));
   expect(onSend).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("编辑后重发"));
+  fireEvent.click(screen.getByRole("button", { name: "编辑后重发" }));
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(
     source.content,
   );
@@ -93,7 +93,7 @@ it("blocks edits and retries while another request is active", () => {
   const view = render(
     <MessageActions message={source} disabled onSend={onSend} />,
   );
-  fireEvent.click(screen.getByText("编辑后重发"));
+  fireEvent.click(screen.getByRole("button", { name: "编辑后重发" }));
   expect(screen.queryByRole("textbox")).toBeNull();
   view.rerender(
     <MessageActions
@@ -116,7 +116,7 @@ it("allows attachment-only requests and prevents empty text-only requests", () =
       onSend={onSend}
     />,
   );
-  fireEvent.click(screen.getByText("编辑后重发"));
+  fireEvent.click(screen.getByRole("button", { name: "编辑后重发" }));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: " " } });
   fireEvent.click(screen.getByText("发送修改"));
   expect(onSend).not.toHaveBeenCalled();

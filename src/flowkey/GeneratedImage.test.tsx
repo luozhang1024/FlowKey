@@ -47,6 +47,30 @@ it("replaces the generating placeholder with the stored image", async () => {
   expect(screen.getByRole("status").textContent).toContain("正在加载图片");
   fireEvent.load(screen.getByRole("img"));
   expect(screen.queryByRole("status")).toBeNull();
+  expect(view.container.querySelector(".fk-image-generation-label")).toBeNull();
+});
+
+it.each([
+  [900, 1600],
+  [1600, 900],
+])("fits the frame to a %s by %s image", async (width, height) => {
+  const view = render(
+    <GeneratedImagePreview
+      image={{ id: "result", status: "completed", imageId: "saved" }}
+      active={false}
+    />,
+  );
+  const img = await screen.findByRole("img");
+  Object.defineProperties(img, {
+    naturalWidth: { value: width },
+    naturalHeight: { value: height },
+  });
+  fireEvent.load(img);
+  const frame = view.container.querySelector(".fk-image-frame") as HTMLElement;
+  expect(parseFloat(frame.style.aspectRatio)).toBeCloseTo(width / height, 4);
+  expect(frame.style.width).toBe(
+    `min(100%, ${Math.min(420, (600 * width) / height)}px)`,
+  );
 });
 
 it("stops the placeholder when generation is interrupted or fails", () => {

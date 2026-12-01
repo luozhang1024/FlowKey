@@ -103,12 +103,26 @@ export function MessageActions({
       ) : (
         <button
           disabled={disabled}
+          aria-label="编辑后重发"
+          title="编辑后重发"
           onClick={() => {
             setText(message.content);
             setEditing(true);
           }}
         >
-          编辑后重发
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m15 5 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15l-1 6Z" />
+          </svg>
         </button>
       )}
     </div>

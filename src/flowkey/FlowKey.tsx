@@ -4,6 +4,7 @@ import { GeneratedImagePreview } from "./GeneratedImage";
 import { expectsGeneratedImage, modelForTurn } from "./imageIntent";
 import { ChatComposer } from "./ChatComposer";
 import { MessageActions, retrySource } from "./MessageActions";
+import { orderedAttachments } from "./attachments";
 import { legacySteps, WorkSummary, RunProgress } from "./WorkStep";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -263,10 +264,18 @@ export function FlowKey() {
     );
   const [images, setImages] = useState<string[]>([]);
   const [files, setFiles] = useState<FileAttachment[]>([]);
+  const [attachmentOrder, setAttachmentOrder] = useState<
+    NonNullable<Message["attachmentOrder"]>
+  >([]);
   const conversationDrafts = useRef(
     new Map<
       string,
-      { text: string; images: string[]; files: FileAttachment[] }
+      {
+        text: string;
+        images: string[];
+        files: FileAttachment[];
+        attachmentOrder: NonNullable<Message["attachmentOrder"]>;
+      }
     >(),
   );
   const [windowPreferences, setWindowPreferences] = useState<{
@@ -456,22 +465,34 @@ export function FlowKey() {
   }
   function fresh() {
     if (selected)
-      conversationDrafts.current.set(selected, { text: draft, images, files });
+      conversationDrafts.current.set(selected, {
+        text: draft,
+        images,
+        files,
+        attachmentOrder,
+      });
     setSelected("");
     setDraft("");
     setError("");
     setCwd("");
     setImages([]);
     setFiles([]);
+    setAttachmentOrder([]);
   }
   function selectConversation(c: Conversation) {
     if (selected === c.id) return;
-    conversationDrafts.current.set(selected, { text: draft, images, files });
+    conversationDrafts.current.set(selected, {
+      text: draft,
+      images,
+      files,
+      attachmentOrder,
+    });
     const saved = conversationDrafts.current.get(c.id);
     setSelected(c.id);
     setDraft(saved?.text || "");
     setImages(saved?.images || []);
     setFiles(saved?.files || []);
+    setAttachmentOrder(saved?.attachmentOrder || []);
     setModel(c.model);
     setCwd(c.cwd);
     if (c.reasoningEffort) setEffort(c.reasoningEffort);
@@ -532,7 +553,19 @@ export function FlowKey() {
       updated: Date.now(),
       messages: [
         ...c.messages,
-        { role: "user", content: text, images: sentImages, files: sentFiles },
+        {
+          role: "user",
+          content: text,
+          images: sentImages,
+          files: sentFiles,
+          attachmentOrder: orderedAttachments(
+            request || {
+              images: sentImages,
+              files: sentFiles,
+              attachmentOrder,
+            },
+          ),
+        },
         {
           role: "assistant",
           content: "",
@@ -552,6 +585,7 @@ export function FlowKey() {
       setDraft("");
       setImages([]);
       setFiles([]);
+      setAttachmentOrder([]);
     }
     setError("");
     const id = uid();
@@ -773,11 +807,13 @@ export function FlowKey() {
         if (images.length >= 4) throw new Error("每次最多添加 4 张图片");
         const id = await invoke<string>("flow_image_import", { path });
         setImages((v) => [...v, id]);
+        setAttachmentOrder((items) => [...items, { type: "image", id }]);
         return;
       }
       if (files.length >= 8) throw new Error("每次最多添加 8 个文件");
       const file = await invoke<FileAttachment>("flow_file_import", { path });
       setFiles((items) => [...items, file]);
+      setAttachmentOrder((items) => [...items, { type: "file", id: file.id }]);
     }
   }
   const activationForm = (
@@ -1082,6 +1118,36 @@ export function FlowKey() {
                           "你"
                         )}
                       </div>
+                      {!!(m.files?.length || m.images?.length) && (
+                        <div
+                          className="fk-message-attachments"
+                          aria-label="消息附件"
+                        >
+                          {orderedAttachments(m).map((attachment) => {
+                            if (attachment.type === "image")
+                              return (
+                                <AttachedImage
+                                  key={attachment.id}
+                                  id={attachment.id}
+                                />
+                              );
+                            const file = m.files!.find(
+                              (file) => file.id === attachment.id,
+                            )!;
+                            return (
+                              <div className="fk-file-chip" key={file.id}>
+                                <Icon name="attach" />
+                                <span>
+                                  {file.name}
+                                  <small>
+                                    {Math.ceil(file.size / 1024)} KB
+                                  </small>
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                       <div className="fk-message-body">
                         {m.role === "assistant" &&
                           !running &&
@@ -1096,18 +1162,6 @@ export function FlowKey() {
                               秒
                             </div>
                           )}
-                        {m.files?.map((file) => (
-                          <div className="fk-file-chip" key={file.id}>
-                            <Icon name="attach" />
-                            <span>
-                              {file.name}
-                              <small>{Math.ceil(file.size / 1024)} KB</small>
-                            </span>
-                          </div>
-                        ))}
-                        {m.images?.map((id) => (
-                          <AttachedImage key={id} id={id} />
-                        ))}
                         {parts.map((part, index) =>
                           part.kind === "text" ? (
                             <RichText
@@ -1326,6 +1380,10 @@ export function FlowKey() {
                     );
                   }
                   setImages((v) => [...v, ...ids]);
+                  setAttachmentOrder((items) => [
+                    ...items,
+                    ...ids.map((id) => ({ type: "image" as const, id })),
+                  ]);
                 });
               }}
               onDraft={setDraft}
@@ -1357,11 +1415,17 @@ export function FlowKey() {
                           <button
                             aria-label={`移除文件 ${file.name}`}
                             disabled={busy || working}
-                            onClick={() =>
+                            onClick={() => {
                               setFiles((items) =>
                                 items.filter((item) => item.id !== file.id),
-                              )
-                            }
+                              );
+                              setAttachmentOrder((items) =>
+                                items.filter(
+                                  (item) =>
+                                    item.type !== "file" || item.id !== file.id,
+                                ),
+                              );
+                            }}
                           >
                             ×
                           </button>
@@ -1382,9 +1446,15 @@ export function FlowKey() {
                             aria-label="移除图片"
                             title="移除图片"
                             disabled={busy || working}
-                            onClick={() =>
-                              setImages((v) => v.filter((item) => item !== id))
-                            }
+                            onClick={() => {
+                              setImages((v) => v.filter((item) => item !== id));
+                              setAttachmentOrder((items) =>
+                                items.filter(
+                                  (item) =>
+                                    item.type !== "image" || item.id !== id,
+                                ),
+                              );
+                            }}
                           >
                             ×
                           </button>

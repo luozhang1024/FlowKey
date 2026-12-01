@@ -24,6 +24,7 @@ export interface FileAttachment {
   size: number;
 }
 export interface Message {
+  attachmentOrder?: { type: "image" | "file"; id: string }[];
   generatedImages?: GeneratedImage[];
   files?: FileAttachment[];
   role: "user" | "assistant";

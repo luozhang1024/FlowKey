@@ -293,7 +293,12 @@ await context.addInitScript(() => {
       if (command === "flow_skills") return [];
       if (command === "flow_image_paste") return "fixture-image";
       if (command === "flow_image_read")
-        return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6n3sAAAAASUVORK5CYII=";
+        return (
+          "data:image/svg+xml," +
+          encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1600" viewBox="0 0 900 1600"><rect width="900" height="1600" fill="#d9e5c9"/><circle cx="450" cy="530" r="240" fill="#9fbd85"/><path d="M0 1600V1150L450 760L900 1150V1600Z" fill="#64865c"/><text x="450" y="1400" text-anchor="middle" font-size="68" fill="white">FlowKey</text></svg>',
+          )
+        );
       if (command === "flow_check_update") {
         if (sessionStorage.getItem("update-offline"))
           throw "无法连接更新服务，请检查网络后重试";
@@ -486,6 +491,11 @@ try {
   expect(preview.y + preview.height).toBeLessThanOrEqual(editor.y);
   await page.getByRole("button", { name: "移除图片" }).click();
   await expect(page.getByRole("img", { name: "图片附件" })).toHaveCount(0);
+  await page.evaluate(() =>
+    sessionStorage.setItem("next-file", "D:/Test/说明.md"),
+  );
+  await page.getByRole("button", { name: "添加文件", exact: true }).click();
+  await expect(page.getByRole("group", { name: "待发送文件" })).toBeVisible();
   await page.getByLabel("输入消息").evaluate((input) => {
     const clipboardData = new DataTransfer();
     clipboardData.items.add(
@@ -506,6 +516,25 @@ try {
   ).toBeEnabled();
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目概览" })).toBeVisible();
+  const sentMessage = page.locator(".fk-message.user").last();
+  await expect(
+    sentMessage.locator(
+      ".fk-message-body .fk-attached-image, .fk-message-body .fk-file-chip",
+    ),
+  ).toHaveCount(0);
+  await expect(
+    sentMessage.locator(".fk-message-attachments > :first-child"),
+  ).toHaveClass("fk-file-chip");
+  await expect(
+    sentMessage.locator(".fk-message-attachments > :nth-child(2)"),
+  ).toHaveClass("fk-attached-image");
+  await expect(
+    sentMessage.getByRole("button", { name: "编辑后重发" }),
+  ).toHaveText("");
+  await sentMessage.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: `${output}/ordered-attachments-outside-bubble.png`,
+  });
   const codeBlock = page.locator(".fk-message.assistant .fk-code").first();
   const codeGap = await codeBlock.evaluate((node) => {
     const previous = node.previousElementSibling;
@@ -521,7 +550,8 @@ try {
   ]);
   await page.reload();
   await page
-    .getByRole("button", { name: "请查看这些图片。", exact: true })
+    .getByRole("button", { name: "请查看这些文件。", exact: true })
+    .nth(1)
     .click();
   await expect(page.getByRole("img", { name: "图片附件" })).toBeVisible();
   await page.getByRole("button", { name: /新建对话/ }).click();
@@ -621,6 +651,9 @@ try {
   const resultLink = page.getByRole("link", { name: "打开小游戏" });
   await expect(page.locator(".fk-main")).toHaveCSS("background-image", "none");
   await expect(resultLink).toHaveCSS("color", "rgb(9, 105, 218)");
+  await resultLink.evaluate((node) =>
+    node.scrollIntoView({ block: "center", behavior: "instant" }),
+  );
   await resultLink.click({ button: "right" });
   await expect(page.getByRole("menu", { name: "文件操作" })).toBeVisible();
   await page.screenshot({ path: `${output}/file-context-menu.png` });
@@ -660,7 +693,6 @@ try {
     "animation-name",
     "fk-image-pulse",
   );
-  const placeholderBox = await page.locator(".fk-image-frame").boundingBox();
   const firstOpacity = await page
     .locator(".fk-image-placeholder")
     .evaluate((element) => getComputedStyle(element).opacity);
@@ -674,9 +706,18 @@ try {
   await page.screenshot({ path: `${output}/cat-request-placeholder.png` });
   await page.evaluate(() => window.__finishCatImage());
   await expect(page.locator(".fk-image-frame.is-loaded img")).toBeVisible();
-  expect((await page.locator(".fk-image-frame").boundingBox()).width).toBe(
-    placeholderBox.width,
+  const completedFrame = await page.locator(".fk-image-frame").boundingBox();
+  const completedImage = await page
+    .locator(".fk-image-frame img")
+    .boundingBox();
+  expect(completedImage.width).toBeCloseTo(completedFrame.width, 0);
+  expect(completedImage.height).toBeCloseTo(completedFrame.height, 0);
+  await expect(page.locator(".fk-image-generation-label")).toHaveCount(0);
+  expect(completedFrame.height / completedFrame.width).toBeCloseTo(
+    1600 / 900,
+    1,
   );
+  await page.screenshot({ path: `${output}/portrait-image-fitted-frame.png` });
   await expect(page.locator(".fk-image-placeholder")).toHaveCount(0);
   // Two real UI conversations with overlapping output and approval IDs must stay isolated.
   await page.getByRole("button", { name: "新建对话" }).click();

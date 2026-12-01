@@ -427,11 +427,36 @@ button.fk-primary:hover:not(:disabled) {
   display: none;
 }
 .fk-message.user .fk-message-body {
+  max-width: 90%;
+  line-height: 1.8;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.fk-message.user .fk-message-body > .fk-prose {
   background: var(--side);
   padding: 13px 18px;
   border-radius: 17px 17px 3px 17px;
+  max-width: 100%;
+}
+.fk-message-attachments {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
   max-width: 90%;
-  line-height: 1.8;
+  margin-bottom: 10px;
+}
+.fk-message-attachments .fk-file-chip {
+  margin: 0;
+}
+.fk-message-attachments .fk-attached-image {
+  display: block;
+  margin: 0;
+  max-width: min(100%, 280px);
+  max-height: 280px;
+  object-fit: contain;
+  border-radius: 10px;
 }
 .fk-message-body {
   line-height: 1.7;
@@ -488,7 +513,7 @@ button.fk-primary:hover:not(:disabled) {
   margin-bottom: 8px;
 }
 .fk-generated-image {
-  margin: 16px 0;
+  margin: 8px 0;
 }
 .fk-image-generation-label {
   min-height: 20px;
@@ -504,6 +529,10 @@ button.fk-primary:hover:not(:disabled) {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
+}
+.fk-image-frame.is-loaded {
+  border: 0;
+  background: transparent;
 }
 .fk-image-frame .fk-image-placeholder {
   position: absolute;
