@@ -140,6 +140,12 @@ await context.addInitScript(() => {
       if (command === "flow_run") {
         window.__flowkeyLastRun = structuredClone(args.run);
         channel(args.onEvent, { kind: "thread", id: "fixture-thread" });
+        if (args.run.text === "附件重发失败测试") {
+          window.__retryAttempts = (window.__retryAttempts || 0) + 1;
+          if (window.__retryAttempts === 1)
+            throw new Error("模拟服务暂时不可用");
+          return { threadId: "fixture-thread", text: "附件重试成功" };
+        }
         if (args.run.text === "生成小猫的了，简笔画") {
           // Deliberately emit no image or status event until the UI has shown
           // the user's exact request as an animated placeholder.
@@ -401,6 +407,54 @@ try {
   await expect(page.locator(".fk-message .fk-file-chip")).toContainText(
     "说明.md",
   );
+  // Edits and retries reuse the original attachments without touching a new draft.
+  await page.getByLabel("输入消息").fill("保留未发送的草稿");
+  await page.getByLabel("输入消息").evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File([new Uint8Array([137, 80, 78, 71])], "draft.png", {
+        type: "image/png",
+      }),
+    );
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(page.getByRole("group", { name: "待发送图片" })).toBeVisible();
+  await page.getByRole("button", { name: "编辑后重发", exact: true }).click();
+  await expect(page.getByLabel("编辑已发送消息")).toHaveValue(
+    "请查看这些文件。",
+  );
+  await page.screenshot({ path: `${output}/message-editor.png` });
+  await page.getByLabel("编辑已发送消息").fill("附件重发失败测试");
+  await page.getByRole("button", { name: "发送修改", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "重试这条消息" }),
+  ).toBeEnabled();
+  expect(await page.evaluate(() => window.__flowkeyLastRun.text)).toBe(
+    "附件重发失败测试",
+  );
+  expect(await page.evaluate(() => window.__flowkeyLastRun.files)).toEqual([
+    "file-md",
+  ]);
+  expect(await page.evaluate(() => window.__flowkeyLastRun.images)).toEqual([]);
+  await expect(page.getByRole("group", { name: "待发送图片" })).toBeVisible();
+  await expect(page.getByLabel("输入消息")).toHaveValue("保留未发送的草稿");
+  await page
+    .getByRole("button", { name: "重试这条消息" })
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${output}/failed-message-edit-retry.png` });
+  await page.getByRole("button", { name: "重试这条消息" }).click();
+  await expect(page.getByText("附件重试成功", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.__flowkeyLastRun.files)).toEqual([
+    "file-md",
+  ]);
+  await expect(page.getByLabel("输入消息")).toHaveValue("保留未发送的草稿");
+  await expect(page.locator(".fk-message.user")).toHaveCount(3);
   await page.getByRole("button", { name: /新建对话/ }).click();
   await page.getByRole("button", { name: "添加文件", exact: true }).click();
   await expect(
@@ -600,7 +654,7 @@ try {
   await page.getByLabel("输入消息").fill("生成小猫的了，简笔画");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   await expect(
-    page.getByRole("status", { name: "正在生成图片" }),
+    page.getByRole("status", { name: "正在准备图片素材…" }),
   ).toBeVisible();
   await expect(page.locator(".fk-image-placeholder")).toHaveCSS(
     "animation-name",

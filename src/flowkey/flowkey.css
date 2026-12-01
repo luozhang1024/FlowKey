@@ -619,6 +619,50 @@ button.fk-primary:hover:not(:disabled) {
   margin: 7px 0 0 -5px;
   border-radius: 5px;
 }
+.fk-message-actions {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.fk-message-actions button {
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+.fk-message-actions button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.fk-message-editor {
+  width: min(580px, 65vw);
+  max-width: 100%;
+}
+.fk-message-editor textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 120px;
+  max-height: 360px;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.fk-message-editor small {
+  display: block;
+  margin: 6px 0;
+}
+.fk-message-editor > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .fk-work-step,
 .fk-work-pending {
   color: var(--muted);

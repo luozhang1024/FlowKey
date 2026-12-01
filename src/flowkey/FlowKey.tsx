@@ -3,6 +3,7 @@ import { RichText } from "./RichText";
 import { GeneratedImagePreview } from "./GeneratedImage";
 import { expectsGeneratedImage, modelForTurn } from "./imageIntent";
 import { ChatComposer } from "./ChatComposer";
+import { MessageActions, retrySource } from "./MessageActions";
 import { legacySteps, WorkSummary, RunProgress } from "./WorkStep";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -491,7 +492,7 @@ export function FlowKey() {
       }
     }
   }
-  async function send() {
+  async function send(request?: Message) {
     if (runsRef.current[selected]?.active || working || phase === "boot")
       return;
     if (!snapshot?.activated) {
@@ -499,9 +500,14 @@ export function FlowKey() {
       setCardEditor(true);
       return;
     }
-    if ((!draft.trim() && !images.length && !files.length) || !model) return;
+    const sentImages = [...(request ? request.images || [] : images)];
+    const sentFiles = structuredClone(request ? request.files || [] : files);
+    const sentText = request?.content ?? draft;
+    if ((!sentText.trim() && !sentImages.length && !sentFiles.length) || !model)
+      return;
     const text =
-      draft.trim() || (files.length ? "请查看这些文件。" : "请查看这些图片。");
+      sentText.trim() ||
+      (sentFiles.length ? "请查看这些文件。" : "请查看这些图片。");
     const turnModel = modelForTurn(
       model,
       snapshot.models,
@@ -526,7 +532,7 @@ export function FlowKey() {
       updated: Date.now(),
       messages: [
         ...c.messages,
-        { role: "user", content: text, images, files },
+        { role: "user", content: text, images: sentImages, files: sentFiles },
         {
           role: "assistant",
           content: "",
@@ -541,11 +547,13 @@ export function FlowKey() {
     };
     setSelected(c.id);
     update(c);
-    conversationDrafts.current.delete(c.id);
-    setDraft("");
+    if (!request) {
+      conversationDrafts.current.delete(c.id);
+      setDraft("");
+      setImages([]);
+      setFiles([]);
+    }
     setError("");
-    setImages([]);
-    setFiles([]);
     const id = uid();
     const conversationId = c.id;
     setRun(conversationId, {
@@ -640,8 +648,8 @@ export function FlowKey() {
             model: turnModel,
             cwd: c.cwd || null,
             text,
-            images,
-            files: files.map((file) => file.id),
+            images: sentImages,
+            files: sentFiles.map((file) => file.id),
             instructions: c.instructions || null,
             reasoningEffort: effort,
             permissionMode: permission,
@@ -1184,6 +1192,12 @@ export function FlowKey() {
                         {m.status === "interrupted" && (
                           <small className="fk-interrupted">任务已中断</small>
                         )}
+                        <MessageActions
+                          message={m}
+                          source={retrySource(current.messages, i)}
+                          disabled={busy || working || phase === "boot"}
+                          onSend={(request) => void send(request)}
+                        />
                         {m.content && m.role === "assistant" && (
                           <button
                             className="fk-copy"
