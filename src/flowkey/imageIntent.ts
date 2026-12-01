@@ -1,5 +1,24 @@
 import type { Message } from "./types";
 
+// Route this turn only; the conversation's selected chat model stays unchanged.
+export function modelForTurn(
+  selected: string,
+  available: string[],
+  text: string,
+  history: Message[] = [],
+): string {
+  if (
+    /^gpt-image(?:-|$)/i.test(selected) ||
+    !expectsGeneratedImage(text, history)
+  )
+    return selected;
+  const images = available.filter((model) => /^gpt-image(?:-|$)/i.test(model));
+  return (
+    images.sort((a, b) => b.localeCompare(a, "en", { numeric: true }))[0] ||
+    selected
+  );
+}
+
 // Reserve the image card before native generation events arrive, including
 // short follow-up requests that refer to a previous drawing.
 export function expectsGeneratedImage(

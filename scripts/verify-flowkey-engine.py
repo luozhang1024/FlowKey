@@ -15,6 +15,7 @@ class ToolFixture(BaseHTTPRequestHandler):
     expected_effort = None
     expect_image = False
     generate_image = False
+    expect_model_switch = False
     def log_message(self,*args):pass
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -22,6 +23,9 @@ class ToolFixture(BaseHTTPRequestHandler):
             assert body.get('reasoning', {}).get('effort') == self.expected_effort
         assert self.headers['Authorization']=='Bearer loopback-fixture-token'
         first=ToolFixture.turn==0
+        if self.expect_model_switch:
+            expected = 'gpt-image-fixture' if ToolFixture.turn == 2 else 'fixture-model'
+            assert body['model'] == expected, (body['model'], expected)
         if first and self.expect_image:
             images = [part for item in body.get('input', []) if isinstance(item, dict) for part in item.get('content', []) if isinstance(part, dict) and part.get('type') == 'input_image']
             assert any(part.get('image_url', '').startswith('data:image/') for part in images), 'Missing native image input: ' + str([item for item in body.get('input', []) if item.get('role') == 'user'])[-3000:]

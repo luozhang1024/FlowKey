@@ -5,13 +5,26 @@ import type { GeneratedImage } from "./types";
 export function GeneratedImagePreview({
   image,
   active,
+  startedAt,
+  status,
 }: {
   image: GeneratedImage;
   active: boolean;
+  startedAt?: number;
+  status?: string;
 }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!active || !startedAt) return;
+    const tick = () =>
+      setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [active, startedAt]);
   useEffect(() => {
     let mounted = true;
     setUrl("");
@@ -31,6 +44,8 @@ export function GeneratedImagePreview({
   }, [image.imageId]);
   const failed =
     image.status === "failed" || (image.status === "running" && !active);
+  const preparing = image.id === "pending-image";
+  const label = preparing ? status || "正在准备图片素材…" : "正在生成图片";
   return (
     <div className="fk-generated-image">
       {error || failed ? (
@@ -42,13 +57,26 @@ export function GeneratedImagePreview({
           <div
             className="fk-image-generation-label"
             role={loaded ? undefined : "status"}
-            aria-label={loaded ? undefined : "正在生成图片"}
+            aria-label={
+              loaded
+                ? undefined
+                : image.status === "running"
+                  ? label
+                  : "正在加载图片"
+            }
           >
-            {loaded
-              ? ""
-              : image.status === "running"
-                ? "正在生成图片"
-                : "正在加载图片"}
+            {loaded ? "" : image.status === "running" ? label : "正在加载图片"}
+            {!loaded &&
+              active &&
+              image.status === "running" &&
+              elapsed >= 30 && (
+                <div className="fk-note">
+                  已等待 {Math.floor(elapsed / 60)} 分 {elapsed % 60} 秒
+                  {elapsed >= 60
+                    ? "，可以随时停止；若服务持续无响应，会自动结束等待。"
+                    : ""}
+                </div>
+              )}
           </div>
           <div className={`fk-image-frame${loaded ? " is-loaded" : ""}`}>
             {!loaded && (

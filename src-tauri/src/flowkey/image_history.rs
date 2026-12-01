@@ -55,6 +55,12 @@ impl ImageTail {
 }
 
 pub(super) fn image_event(state: &FlowState, item: &Value, cwd: &std::path::Path) -> Value {
+    if matches!(
+        item["status"].as_str(),
+        Some("in_progress" | "generating" | "running")
+    ) {
+        return json!({"kind":"image","image":{"id":item["id"],"status":"running"}});
+    }
     let mut image = json!({"id":item["id"],"status":"completed"});
     match images::generated(state, item, cwd) {
         Ok(id) => image["imageId"] = json!(id),
@@ -139,11 +145,17 @@ pub(super) fn hydrate(state: &FlowState, conversation: &mut Value) -> Result<(),
             message["generatedImages"] = json!([]);
         }
         let images = message["generatedImages"].as_array_mut().unwrap();
-        if !images
+        let existing = images
             .iter()
-            .any(|image| image["id"] == event["payload"]["id"])
-        {
-            images.push(image_event(state, &event["payload"], &cwd)["image"].clone());
+            .position(|image| image["id"] == event["payload"]["id"]);
+        if existing.is_some_and(|index| images[index]["imageId"].is_string()) {
+            continue;
+        }
+        let recovered = image_event(state, &event["payload"], &cwd)["image"].clone();
+        if let Some(index) = existing {
+            images[index] = recovered;
+        } else {
+            images.push(recovered);
         }
     }
     conversation["imageHistoryRecovered"] = json!(true);
@@ -156,6 +168,21 @@ mod tests {
     use base64::Engine;
     fn image(id: &str) -> Value {
         json!({"type":"response_item","payload":{"type":"image_generation_call","id":id,"status":"completed","result":base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nfixture")}})
+    }
+
+    #[test]
+    fn in_progress_images_are_not_reported_as_failures() {
+        let state = super::super::tests::fixture();
+        let event = image_event(
+            &state,
+            &json!({"id":"pending","status":"in_progress","result":""}),
+            &state.root,
+        );
+        assert_eq!(event["image"]["status"], "running");
+        assert!(event["image"]["error"].is_null());
+        let event = image_event(&state, &image("pending")["payload"], &state.root);
+        assert_eq!(event["image"]["status"], "completed");
+        assert!(event["image"]["imageId"].is_string());
     }
 
     #[test]
@@ -198,7 +225,8 @@ mod tests {
         )
         .unwrap();
         let mut conversation = json!({"threadId":"fixture-thread","messages":[
-            {"role":"assistant","content":"已生成。","startedAt":first-100,"finishedAt":first+60_000},
+            {"role":"assistant","content":"已生成。","startedAt":first-100,"finishedAt":first+60_000,
+             "generatedImages":[{"id":"first-image","status":"failed","error":"interrupted"}]},
             {"role":"assistant","content":"已生成。","startedAt":second-100,"finishedAt":second+60_000}
         ]});
         hydrate(&state, &mut conversation).unwrap();

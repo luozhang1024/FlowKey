@@ -1,7 +1,7 @@
 ﻿import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { RichText } from "./RichText";
 import { GeneratedImagePreview } from "./GeneratedImage";
-import { expectsGeneratedImage } from "./imageIntent";
+import { expectsGeneratedImage, modelForTurn } from "./imageIntent";
 import { ChatComposer } from "./ChatComposer";
 import { legacySteps, WorkSummary, RunProgress } from "./WorkStep";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -502,6 +502,12 @@ export function FlowKey() {
     if ((!draft.trim() && !images.length && !files.length) || !model) return;
     const text =
       draft.trim() || (files.length ? "请查看这些文件。" : "请查看这些图片。");
+    const turnModel = modelForTurn(
+      model,
+      snapshot.models,
+      text,
+      current?.messages,
+    );
     let c: Conversation = current
       ? { ...current, messages: [...current.messages] }
       : {
@@ -631,7 +637,7 @@ export function FlowKey() {
             id,
             conversationId,
             threadId: c.threadId || null,
-            model,
+            model: turnModel,
             cwd: c.cwd || null,
             text,
             images,
@@ -662,6 +668,12 @@ export function FlowKey() {
       mutate((_, m) => {
         m.status = "interrupted";
         m.finishedAt = Date.now();
+        for (const image of m.generatedImages || []) {
+          if (image.status === "running") {
+            image.status = "failed";
+            image.error = String(e);
+          }
+        }
       });
       setStatus("");
     } finally {
@@ -1129,6 +1141,14 @@ export function FlowKey() {
                             key={`image-slot-${index}`}
                             image={image}
                             active={running}
+                            startedAt={m.startedAt}
+                            status={
+                              status === "正在启动任务…" ||
+                              status === "正在思考…" ||
+                              status === "正在回复…"
+                                ? "正在准备图片素材…"
+                                : status
+                            }
                           />
                         ))}
                         {running &&

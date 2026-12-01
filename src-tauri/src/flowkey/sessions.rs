@@ -126,6 +126,15 @@ fn scrub(text: &str, secret: &str) -> String {
         .collect()
 }
 
+fn stalled_error(idle: std::time::Duration, generating: bool) -> Option<&'static str> {
+    let limit = if generating { 600 } else { 180 };
+    (idle.as_secs() >= limit).then_some(if generating {
+        "图片生成服务已连续 10 分钟没有返回进展，已停止等待。请稍后重试；已生成的图片和文件会保留。"
+    } else {
+        "任务已连续 3 分钟没有返回进展，已停止等待。可能是文件读取或模型服务无响应，请重试；已发生的文件修改会保留。"
+    })
+}
+
 fn work_event(item: &Value, completed: bool, secret: &str) -> Option<Value> {
     let clean = |value: &Value| value.as_str().map(|s| scrub(s, secret));
     let status = match (completed, item["status"].as_str()) {
@@ -298,15 +307,30 @@ async fn execute(
     let mut usage: Option<Value> = None;
     let mut image_tail: Option<super::image_history::ImageTail> = None;
     let mut image_ids = std::collections::HashSet::new();
+    let mut generating_images = std::collections::HashSet::new();
+    let mut active_work = std::collections::HashSet::new();
+    let mut last_progress = tokio::time::Instant::now();
     let mut image_tick = tokio::time::interval(std::time::Duration::from_millis(300));
     let timeout = tokio::time::sleep(std::time::Duration::from_secs(1800));
     tokio::pin!(timeout);
     let result = loop {
         tokio::select! {
             _ = image_tick.tick() => {
+                // Waiting for a user's decision is not an engine stall.
+                if !pending.is_empty() { last_progress = tokio::time::Instant::now(); }
+                else if let Some(error) = stalled_error(last_progress.elapsed(),
+                    !generating_images.is_empty() || (run.model.starts_with("gpt-image-") && active_work.is_empty())) {
+                    break Err(error.into());
+                }
                 if let Some(tail) = &mut image_tail {
                     for event in tail.poll(state, &cwd) {
-                        if image_ids.insert(event["image"]["id"].as_str().unwrap_or("").to_owned()) { let _ = channel.send(event); }
+                        let image = &event["image"];
+                        let id = image["id"].as_str().unwrap_or("").to_owned();
+                        if image_ids.contains(&id) { continue; }
+                        last_progress = tokio::time::Instant::now();
+                        if image["status"] == "running" { generating_images.insert(id); }
+                        else { generating_images.remove(&id); image_ids.insert(id); }
+                        let _ = channel.send(event);
                     }
                 }
             },
@@ -316,6 +340,7 @@ async fn execute(
                 if control["type"] == "cancel" { break Err("任务已停止；已发生的操作和用量仍然保留".into()); }
                 let approval = control["id"].as_str().unwrap_or("");
                 if let Some(id) = pending.remove(approval) {
+                    last_progress = tokio::time::Instant::now();
                     let decision = if control["allow"] == true {"accept"} else {"decline"};
                     if let Err(e) = write(&mut stdin,json!({"id":id,"result":{"decision":decision}})).await { break Err(e); }
                     let _ = channel.send(json!({"kind":"approval_done","id":approval}));
@@ -326,6 +351,13 @@ async fn execute(
                 // A 10 MiB image expands to about 14 MiB in a base64 result item.
                 if line.len() > 16*1024*1024 { break Err("任务输出超过限制".into()); }
                 let Ok(event) = serde_json::from_str::<Value>(&line) else { continue; };
+                // Raw mirrored events and transport notifications do not prove progress.
+                if event.get("result").is_some() || matches!(event["method"].as_str(),
+                    Some("item/started" | "item/completed" | "item/agentMessage/delta" |
+                         "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" |
+                         "item/commandExecution/outputDelta" | "turn/started")) {
+                    last_progress = tokio::time::Instant::now();
+                }
                 if event.get("error").is_some() && event.get("id").is_some() {
                     break Err(scrub(event["error"]["message"].as_str().unwrap_or("任务请求被拒绝"),secret));
                 }
@@ -345,14 +377,21 @@ async fn execute(
                     if let Some(task) = state.active.lock().unwrap().get_mut(&run.id) { task.thread_id = Some(thread.clone()); }
                     let _ = channel.send(json!({"kind":"thread","id":thread}));
                     let _ = channel.send(json!({"kind":"status","text":"正在思考…"}));
-                    let mut params = json!({"threadId":thread,"input":input,"approvalPolicy":approval_policy,"sandboxPolicy":sandbox_policy});
+                    let mut params = json!({"threadId":thread,"input":input,"model":run.model,"approvalPolicy":approval_policy,"sandboxPolicy":sandbox_policy});
                     if let Some(effort) = run.reasoning_effort { params["effort"] = json!(effort); }
                     if let Err(e) = write(&mut stdin,json!({"id":3,"method":"turn/start","params":params})).await {break Err(e);}
                 }
                 let method = event["method"].as_str().unwrap_or("");
                 let p = &event["params"];
-                if p["item"]["type"] == "image_generation_call" && image_ids.insert(p["item"]["id"].as_str().unwrap_or("").to_owned()) {
-                    let _ = channel.send(super::image_history::image_event(state, &p["item"], &cwd));
+                if p["item"]["type"] == "image_generation_call" {
+                    let id = p["item"]["id"].as_str().unwrap_or("").to_owned();
+                    if !image_ids.contains(&id) {
+                        let event = super::image_history::image_event(state, &p["item"], &cwd);
+                        last_progress = tokio::time::Instant::now();
+                        if event["image"]["status"] == "running" { generating_images.insert(id); }
+                        else { generating_images.remove(&id); image_ids.insert(id); }
+                        let _ = channel.send(event);
+                    }
                 }
                 if event.get("id").is_some() && !method.is_empty() {
                     if ["item/commandExecution/requestApproval","item/fileChange/requestApproval"].contains(&method) {
@@ -380,6 +419,10 @@ async fn execute(
                         let item=&p["item"];
                         let completed = method == "item/completed";
                         if item["type"] == "imageGeneration" {
+                            let id = item["id"].as_str().unwrap_or("").to_owned();
+                            if image_ids.contains(&id) { continue; }
+                            if completed { generating_images.remove(&id); }
+                            else { generating_images.insert(id); }
                             let mut image = json!({"id":item["id"],"status":if completed {"completed"} else {"running"}});
                             if completed {
                                 image_ids.insert(item["id"].as_str().unwrap_or("").to_owned());
@@ -399,12 +442,19 @@ async fn execute(
                                 let _ = channel.send(json!({"kind":"message","id":id,"text":text.replace(secret,"[凭据已隐藏]")}));
                             }
                         } else if let Some(event) = work_event(item, completed, secret) {
+                            let id = item["id"].as_str().unwrap_or("").to_owned();
+                            if completed { active_work.remove(&id); }
+                            else { active_work.insert(id); }
                             let _ = channel.send(event);
                         }
                     },
                     "turn/diff/updated" => { let _ = channel.send(json!({"kind":"diff","text":scrub(p["diff"].as_str().unwrap_or(""),secret)})); },
                     "thread/tokenUsage/updated" => { usage=Some(p["tokenUsage"]["total"].clone()); },
-                    "error" => { let _ = channel.send(json!({"kind":"status","text":scrub(p["error"]["message"].as_str().unwrap_or("模型暂未返回有效结果"),secret)})); },
+                    "error" => {
+                        let error = scrub(p["error"]["message"].as_str().unwrap_or("模型暂未返回有效结果"),secret);
+                        if p["willRetry"] == false { break Err(error); }
+                        let _ = channel.send(json!({"kind":"status","text":error}));
+                    },
                     "turn/completed" => {
                         if p["turn"]["status"] != "completed" { break Err(scrub(p["turn"]["error"]["message"].as_str().unwrap_or("任务未完成，请检查模型权限、额度或稍后重试"),secret)); }
                         break Ok(json!({"threadId":thread,"text":answer.replace(secret,"[凭据已隐藏]")}));
@@ -455,6 +505,18 @@ async fn execute(
 mod tests {
     use super::*;
     use std::io::BufRead;
+    #[test]
+    fn stalled_preparation_and_generation_have_bounded_waits() {
+        use std::time::Duration;
+        assert!(stalled_error(Duration::from_secs(179), false).is_none());
+        assert!(stalled_error(Duration::from_secs(180), false)
+            .unwrap()
+            .contains("3 分钟"));
+        assert!(stalled_error(Duration::from_secs(180), true).is_none());
+        assert!(stalled_error(Duration::from_secs(600), true)
+            .unwrap()
+            .contains("10 分钟"));
+    }
     #[test]
     fn parallel_conversations_route_controls_to_their_own_tasks() {
         let state = super::super::tests::fixture();
@@ -565,6 +627,7 @@ mod tests {
             .arg("--expect-high-effort")
             .arg("--expect-image")
             .arg("--generate-image")
+            .arg("--expect-model-switch")
             .current_dir(&repo)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -676,7 +739,7 @@ mod tests {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: None,
             thread_id: result["threadId"].as_str().map(str::to_owned),
-            model: "fixture-model".into(),
+            model: "gpt-image-fixture".into(),
             cwd: run.cwd.clone(),
             text: "Continue the previous task".into(),
             images: vec![],

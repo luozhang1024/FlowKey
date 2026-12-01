@@ -63,6 +63,8 @@ if __name__=='__main__':
             module.ToolFixture.expect_image = True
         if '--generate-image' in sys.argv:
             module.ToolFixture.generate_image = True
+        if '--expect-model-switch' in sys.argv:
+            module.ToolFixture.expect_model_switch = True
         server=ThreadingHTTPServer(('127.0.0.1',0),module.ToolFixture)
         threading.Thread(target=server.serve_forever,daemon=True).start()
     else:

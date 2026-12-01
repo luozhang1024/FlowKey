@@ -7,6 +7,24 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 afterEach(cleanup);
 
+it("shows preparation until the engine actually starts generating", () => {
+  const view = render(
+    <GeneratedImagePreview
+      image={{ id: "pending-image", status: "running" }}
+      active
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toContain("正在准备图片素材");
+  expect(screen.getByRole("status").textContent).not.toContain("正在生成图片");
+  view.rerender(
+    <GeneratedImagePreview
+      image={{ id: "generation", status: "running" }}
+      active
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toContain("正在生成图片");
+});
+
 it("replaces the generating placeholder with the stored image", async () => {
   const view = render(
     <GeneratedImagePreview
