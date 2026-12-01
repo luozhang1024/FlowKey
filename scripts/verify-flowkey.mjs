@@ -80,7 +80,12 @@ await context.addInitScript(() => {
       if (command === "flow_activate") {
         if (args.card === "bad") throw "卡密格式不正确，请检查后重试";
         snapshot.activated = true;
-        snapshot.models = ["gpt-5.4", "gpt-6.1-sol"];
+        snapshot.models = [
+          "gpt-5.4",
+          "gpt-6.1-sol",
+          "gpt-image-2",
+          "gpt-image-2.5-sunburst",
+        ];
         snapshot.cards ??= [];
         if (!args.id) snapshot.cards.forEach((card) => (card.selected = false));
         const parts = args.card.split("_");
@@ -140,6 +145,19 @@ await context.addInitScript(() => {
       if (command === "flow_run") {
         window.__flowkeyLastRun = structuredClone(args.run);
         channel(args.onEvent, { kind: "thread", id: "fixture-thread" });
+        if (args.run.text === "生成图片测试限流") {
+          if (args.run.model !== "gpt-image-2")
+            throw "服务暂时无法接受请求（429 限流或额度限制）";
+          channel(args.onEvent, {
+            kind: "image",
+            image: {
+              id: "fallback-image",
+              status: "completed",
+              imageId: "fixture-image",
+            },
+          });
+          return { threadId: "fixture-thread", text: "备用模型出图成功" };
+        }
         if (args.run.text === "附件重发失败测试") {
           window.__retryAttempts = (window.__retryAttempts || 0) + 1;
           if (window.__retryAttempts === 1)
@@ -719,6 +737,44 @@ try {
   );
   await page.screenshot({ path: `${output}/portrait-image-fitted-frame.png` });
   await expect(page.locator(".fk-image-placeholder")).toHaveCount(0);
+  await page.getByRole("button", { name: "新建对话" }).click();
+  await page.getByLabel("输入消息").evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File([new Uint8Array([137, 80, 78, 71])], "reference.png", {
+        type: "image/png",
+      }),
+    );
+    input.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(page.getByRole("group", { name: "待发送图片" })).toBeVisible();
+  await page.getByLabel("输入消息").fill("生成图片测试限流");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "换用 gpt-image-2 重试" }),
+  ).toBeEnabled();
+  const failedImage = await page.locator(".fk-image-failure").boundingBox();
+  expect(failedImage.height).toBeLessThan(100);
+  await page.getByRole("button", { name: "换用 gpt-image-2 重试" }).click();
+  await expect(
+    page.getByText("备用模型出图成功", { exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => window.__flowkeyLastRun.model)).toBe(
+    "gpt-image-2",
+  );
+  expect(await page.evaluate(() => window.__flowkeyLastRun.images)).toEqual([
+    "fixture-image",
+  ]);
+  await expect(
+    page.getByRole("button", { name: "模型与推理强度" }),
+  ).toContainText("gpt-5.4");
+  await page.screenshot({ path: `${output}/rate-limit-alternative.png` });
   // Two real UI conversations with overlapping output and approval IDs must stay isolated.
   await page.getByRole("button", { name: "新建对话" }).click();
   await page.getByLabel("输入消息").fill("并行任务A");

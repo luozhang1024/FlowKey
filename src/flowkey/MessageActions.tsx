@@ -24,11 +24,13 @@ export function MessageActions({
   source,
   disabled,
   onSend,
+  alternateModel,
 }: {
   message: Message;
   source?: Message;
   disabled: boolean;
-  onSend: (request: Message) => void;
+  onSend: (request: Message, model?: string) => void;
+  alternateModel?: string;
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -41,6 +43,14 @@ export function MessageActions({
         >
           重试这条消息
         </button>
+        {alternateModel && (
+          <button
+            disabled={disabled}
+            onClick={() => onSend(structuredClone(source), alternateModel)}
+          >
+            换用 {alternateModel} 重试
+          </button>
+        )}
       </div>
     ) : null;
   return (

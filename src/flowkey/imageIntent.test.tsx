@@ -1,5 +1,55 @@
 import { describe, expect, it } from "vitest";
-import { expectsGeneratedImage, modelForTurn } from "./imageIntent";
+import {
+  alternateImageModel,
+  expectsGeneratedImage,
+  modelForTurn,
+} from "./imageIntent";
+
+it("offers an available alternative only for a rate-limited image request", () => {
+  const models = [
+    "gpt-6.1-sol",
+    "gpt-image-2",
+    "gpt-image-2.5-flare",
+    "gpt-image-2.5-sunburst",
+  ];
+  const message = {
+    role: "assistant" as const,
+    content: "",
+    model: "gpt-image-2.5-sunburst",
+    error: "429 Too Many Requests",
+  };
+  expect(alternateImageModel(message, models, "gpt-6.1-sol")).toBe(
+    "gpt-image-2",
+  );
+  expect(
+    alternateImageModel(
+      { ...message, error: "connection failed" },
+      models,
+      "gpt-6.1-sol",
+    ),
+  ).toBeUndefined();
+  expect(
+    alternateImageModel(
+      { ...message, model: "gpt-6.1-sol" },
+      models,
+      "gpt-6.1-sol",
+    ),
+  ).toBeUndefined();
+  expect(
+    alternateImageModel(message, ["gpt-image-2.5-sunburst"], "gpt-6.1-sol"),
+  ).toBeUndefined();
+  expect(
+    alternateImageModel(
+      {
+        ...message,
+        error: undefined,
+        generatedImages: [{ id: "failed", status: "failed", error: "429" }],
+      },
+      models,
+      "gpt-6.1-sol",
+    ),
+  ).toBe("gpt-image-2");
+});
 
 describe("automatic image model routing", () => {
   const models = ["gpt-6.1-sol", "gpt-image-1", "gpt-image-2.5-sunburst"];

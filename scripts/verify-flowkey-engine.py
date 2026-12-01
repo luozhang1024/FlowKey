@@ -16,9 +16,19 @@ class ToolFixture(BaseHTTPRequestHandler):
     expect_image = False
     generate_image = False
     expect_model_switch = False
+    rate_limit_requests = 0
     def log_message(self,*args):pass
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if body.get('model') == 'rate-limit-fixture':
+            ToolFixture.rate_limit_requests += 1
+            data = json.dumps({'error':{'message':'Image channel rate limited','type':'rate_limit_error','code':'rate_limit_exceeded'}}).encode()
+            self.send_response(429)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Retry-After','60')
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers(); self.wfile.write(data)
+            return
         if self.expected_effort is not None:
             assert body.get('reasoning', {}).get('effort') == self.expected_effort
         assert self.headers['Authorization']=='Bearer loopback-fixture-token'
@@ -47,6 +57,12 @@ class ToolFixture(BaseHTTPRequestHandler):
         events.append({'type':'response.completed','response':response})
         data=''.join('event: '+e['type']+'\ndata: '+json.dumps(e)+'\n\n' for e in events).encode()
         self.send_response(200);self.send_header('Content-Type','text/event-stream');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path != '/rate-limit-count':
+            self.send_response(404);self.end_headers();return
+        data = json.dumps({'requests':ToolFixture.rate_limit_requests}).encode()
+        self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
 
 ROOT=Path(__file__).resolve().parents[1]
 

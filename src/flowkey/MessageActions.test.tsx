@@ -4,6 +4,23 @@ import { MessageActions, retrySource } from "./MessageActions";
 import type { Message } from "./types";
 
 afterEach(cleanup);
+
+it("retries with the chosen alternative and preserves the original attachments", () => {
+  const onSend = vi.fn();
+  render(
+    <MessageActions
+      message={{ role: "assistant", content: "", status: "interrupted" }}
+      source={source}
+      alternateModel="gpt-image-2"
+      disabled={false}
+      onSend={onSend}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "换用 gpt-image-2 重试" }),
+  );
+  expect(onSend).toHaveBeenCalledExactlyOnceWith(source, "gpt-image-2");
+});
 const source: Message = {
   role: "user",
   content: "根据附件生成图片",

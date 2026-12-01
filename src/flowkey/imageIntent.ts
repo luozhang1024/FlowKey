@@ -1,5 +1,27 @@
 import type { Message } from "./types";
 
+export function alternateImageModel(
+  message: Message,
+  available: string[],
+  selected: string,
+): string | undefined {
+  const error = [
+    message.error,
+    ...(message.generatedImages?.map((image) => image.error) || []),
+  ].join(" ");
+  if (
+    message.role !== "assistant" ||
+    !/429|too many requests|rate.?limit|限流/i.test(error)
+  )
+    return;
+  const failedModel = message.model || selected;
+  if (!/^gpt-image(?:-|$)/i.test(failedModel)) return;
+  const candidates = available.filter(
+    (model) => /^gpt-image(?:-|$)/i.test(model) && model !== failedModel,
+  );
+  return candidates.includes("gpt-image-2") ? "gpt-image-2" : candidates[0];
+}
+
 // Route this turn only; the conversation's selected chat model stays unchanged.
 export function modelForTurn(
   selected: string,

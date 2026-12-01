@@ -1,7 +1,11 @@
 ﻿import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { RichText } from "./RichText";
 import { GeneratedImagePreview } from "./GeneratedImage";
-import { expectsGeneratedImage, modelForTurn } from "./imageIntent";
+import {
+  alternateImageModel,
+  expectsGeneratedImage,
+  modelForTurn,
+} from "./imageIntent";
 import { ChatComposer } from "./ChatComposer";
 import { MessageActions, retrySource } from "./MessageActions";
 import { orderedAttachments } from "./attachments";
@@ -513,7 +517,7 @@ export function FlowKey() {
       }
     }
   }
-  async function send(request?: Message) {
+  async function send(request?: Message, overrideModel?: string) {
     if (runsRef.current[selected]?.active || working || phase === "boot")
       return;
     if (!snapshot?.activated) {
@@ -529,12 +533,10 @@ export function FlowKey() {
     const text =
       sentText.trim() ||
       (sentFiles.length ? "请查看这些文件。" : "请查看这些图片。");
-    const turnModel = modelForTurn(
-      model,
-      snapshot.models,
-      text,
-      current?.messages,
-    );
+    const turnModel =
+      overrideModel && snapshot.models.includes(overrideModel)
+        ? overrideModel
+        : modelForTurn(model, snapshot.models, text, current?.messages);
     let c: Conversation = current
       ? { ...current, messages: [...current.messages] }
       : {
@@ -568,6 +570,7 @@ export function FlowKey() {
         },
         {
           role: "assistant",
+          model: turnModel,
           content: "",
           status: "running",
           parts: [],
@@ -709,6 +712,7 @@ export function FlowKey() {
       setRun(conversationId, { error: String(e) });
       mutate((_, m) => {
         m.status = "interrupted";
+        m.error = String(e);
         m.finishedAt = Date.now();
         for (const image of m.generatedImages || []) {
           if (image.status === "running") {
@@ -1249,8 +1253,15 @@ export function FlowKey() {
                         <MessageActions
                           message={m}
                           source={retrySource(current.messages, i)}
+                          alternateModel={alternateImageModel(
+                            m,
+                            snapshot?.models || [],
+                            model,
+                          )}
                           disabled={busy || working || phase === "boot"}
-                          onSend={(request) => void send(request)}
+                          onSend={(request, overrideModel) =>
+                            void send(request, overrideModel)
+                          }
                         />
                         {m.content && m.role === "assistant" && (
                           <button

@@ -126,6 +126,27 @@ fn scrub(text: &str, secret: &str) -> String {
         .collect()
 }
 
+fn rate_limited(error: &Value) -> bool {
+    let text = error.to_string().to_ascii_lowercase();
+    [
+        "429",
+        "too many requests",
+        "rate_limit",
+        "rate limit",
+        "限流",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
+}
+
+fn service_error(error: &Value, fallback: &str, secret: &str) -> String {
+    if rate_limited(error) {
+        "服务暂时无法接受请求（429 限流或额度限制），本次未收到生成结果。请稍后重试；如果持续出现，请联系服务提供方检查卡密额度、并发限制及图片通道。".into()
+    } else {
+        scrub(error["message"].as_str().unwrap_or(fallback), secret)
+    }
+}
+
 fn stalled_error(idle: std::time::Duration, generating: bool) -> Option<&'static str> {
     let limit = if generating { 600 } else { 180 };
     (idle.as_secs() >= limit).then_some(if generating {
@@ -279,6 +300,14 @@ async fn execute(
     drop(db);
     let mut command = runtime::command(state);
     command
+        // Avoid stacking HTTP retries and stream retries, especially for image
+        // requests rejected with 429. Applies to existing installations too.
+        .args([
+            "-c",
+            "model_providers.flowkey.request_max_retries=0",
+            "-c",
+            "model_providers.flowkey.stream_max_retries=0",
+        ])
         .args(["app-server", "--stdio"])
         .current_dir(&cwd)
         .env("FLOWKEY_API_KEY", secret)
@@ -359,7 +388,7 @@ async fn execute(
                     last_progress = tokio::time::Instant::now();
                 }
                 if event.get("error").is_some() && event.get("id").is_some() {
-                    break Err(scrub(event["error"]["message"].as_str().unwrap_or("任务请求被拒绝"),secret));
+                    break Err(service_error(&event["error"], "任务请求被拒绝", secret));
                 }
                 if event["id"] == 1 && event.get("result").is_some() {
                     let _ = channel.send(json!({"kind":"status","text":"正在准备会话…"}));
@@ -451,12 +480,12 @@ async fn execute(
                     "turn/diff/updated" => { let _ = channel.send(json!({"kind":"diff","text":scrub(p["diff"].as_str().unwrap_or(""),secret)})); },
                     "thread/tokenUsage/updated" => { usage=Some(p["tokenUsage"]["total"].clone()); },
                     "error" => {
-                        let error = scrub(p["error"]["message"].as_str().unwrap_or("模型暂未返回有效结果"),secret);
-                        if p["willRetry"] == false { break Err(error); }
+                        let error = service_error(&p["error"], "模型暂未返回有效结果",secret);
+                        if rate_limited(&p["error"]) || p["willRetry"] == false { break Err(error); }
                         let _ = channel.send(json!({"kind":"status","text":error}));
                     },
                     "turn/completed" => {
-                        if p["turn"]["status"] != "completed" { break Err(scrub(p["turn"]["error"]["message"].as_str().unwrap_or("任务未完成，请检查模型权限、额度或稍后重试"),secret)); }
+                        if p["turn"]["status"] != "completed" { break Err(service_error(&p["turn"]["error"],"任务未完成，请检查模型权限、额度或稍后重试",secret)); }
                         break Ok(json!({"threadId":thread,"text":answer.replace(secret,"[凭据已隐藏]")}));
                     },
                     _ => {}
@@ -505,6 +534,28 @@ async fn execute(
 mod tests {
     use super::*;
     use std::io::BufRead;
+    #[test]
+    fn rate_limit_errors_are_actionable_and_other_errors_hide_credentials() {
+        for error in [
+            json!({"message":"exceeded retry limit, last status: 429 Too Many Requests"}),
+            json!({"message":"request rejected","codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}}}),
+            json!({"message":"rate_limit_exceeded"}),
+        ] {
+            let message = service_error(&error, "failed", "fixture-secret");
+            assert!(message.contains("429"));
+            assert!(message.contains("额度"));
+            assert!(!message.contains("exceeded retry limit"));
+        }
+        assert_eq!(
+            service_error(
+                &json!({"message":"bad fixture-secret"}),
+                "failed",
+                "fixture-secret"
+            ),
+            "bad [凭据已隐藏]"
+        );
+        assert!(!rate_limited(&json!({"message":"connection reset"})));
+    }
     #[test]
     fn stalled_preparation_and_generation_have_bounded_waits() {
         use std::time::Duration;
@@ -875,6 +926,47 @@ mod tests {
                     .get::<_, i64>(0))
                 .unwrap(),
             1
+        );
+        // The real pinned engine must not retry a 429, even with Retry-After: 60.
+        let limited: Run = serde_json::from_value(json!({
+            "id":uuid::Uuid::new_v4().to_string(),"model":"rate-limit-fixture",
+            "text":"Generate an image","cwd":run.cwd,"permissionMode":"auto"
+        }))
+        .unwrap();
+        let (_limit_sender, mut limit_controls) = mpsc::unbounded_channel();
+        let started = std::time::Instant::now();
+        let failure = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            execute(
+                &state,
+                &limited,
+                "loopback-fixture-token",
+                &channel,
+                &mut limit_controls,
+            ),
+        )
+        .await
+        .expect("429 must not enter a long engine retry loop")
+        .unwrap_err();
+        assert!(
+            failure.contains("429") && failure.contains("卡密额度"),
+            "{failure}"
+        );
+        assert!(started.elapsed().as_secs() < 15);
+        let count: Value = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://127.0.0.1:{}/rate-limit-count", port.trim()))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            count["requests"], 1,
+            "A rejected image request must not be resubmitted silently"
         );
         let _ = server.kill();
         let _ = server.wait();
